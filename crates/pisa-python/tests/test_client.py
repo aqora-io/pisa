@@ -260,7 +260,8 @@ def test_errors(url):
 
 def stub(replies):
     """A server that answers each request with the next of `replies`,
-    (status, headers, body), and records them as (method, path)."""
+    (status, headers, body), and records them as (method, path), and their
+    headers, by lowercase name, in its `received_headers`."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     seen = []
@@ -269,6 +270,7 @@ def stub(replies):
         def answer(self):
             self.rfile.read(int(self.headers.get("content-length", 0)))
             seen.append((self.command, self.path))
+            self.server.received_headers.append({k.lower(): v for k, v in self.headers.items()})
             status, headers, body = replies[len(seen) - 1]
             self.send_response(status)
             for key, value in headers.items():
@@ -283,8 +285,25 @@ def stub(replies):
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
+    server.received_headers = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{server.server_port}", seen, server
+
+
+def test_a_client_sends_its_headers_and_its_scope():
+    checked = '{"ok": true, "time": 0, "messages": [], "sorries": [], "reasons": [], "declarations": []}'
+    url, seen, server = stub([(200, {"content-type": "application/json"}, checked)])
+    try:
+        client = Client(url, scope={"user": "py"}, headers={"Authorization": "Bearer t0k3n"})
+        assert client.check("#check Nat")["ok"]
+        assert seen == [("POST", "/check")]
+        headers = server.received_headers[0]
+        assert headers["authorization"] == "Bearer t0k3n"
+        assert headers["pisa-scope"] == "user=py"
+    finally:
+        server.shutdown()
+    with pytest.raises(ValueError):
+        Client(url, headers={"a b": "x"})
 
 
 def test_a_gateways_errors_are_retried_and_read_as_capacity():

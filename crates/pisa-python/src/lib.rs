@@ -215,6 +215,7 @@ impl Base {
         version: Option<String>,
         timeout: u64,
         scope: Option<BTreeMap<String, String>>,
+        headers: Option<BTreeMap<String, String>>,
         retry: bool,
         asynchronous: bool,
     ) -> PyResult<Self> {
@@ -230,6 +231,11 @@ impl Base {
         if let Some(scope) = scope {
             inner = inner
                 .with_scope(&scope)
+                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        }
+        for (name, value) in headers.unwrap_or_default() {
+            inner = inner
+                .with_header(&name, &value)
                 .map_err(|e| PyValueError::new_err(e.to_string()))?;
         }
         Ok(Base {
@@ -296,15 +302,16 @@ struct Client {}
 #[pymethods]
 impl Client {
     #[new]
-    #[pyo3(signature = (url, *, version = None, timeout = 60, scope = None, retry = true))]
+    #[pyo3(signature = (url, *, version = None, timeout = 60, scope = None, headers = None, retry = true))]
     fn new(
         url: &str,
         version: Option<String>,
         timeout: u64,
         scope: Option<BTreeMap<String, String>>,
+        headers: Option<BTreeMap<String, String>>,
         retry: bool,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let base = Base::new(url, version, timeout, scope, retry, false)?;
+        let base = Base::new(url, version, timeout, scope, headers, retry, false)?;
         Ok(PyClassInitializer::from(base).add_subclass(Client {}))
     }
 }
@@ -317,15 +324,16 @@ struct AsyncClient {}
 #[pymethods]
 impl AsyncClient {
     #[new]
-    #[pyo3(signature = (url, *, version = None, timeout = 60, scope = None, retry = true))]
+    #[pyo3(signature = (url, *, version = None, timeout = 60, scope = None, headers = None, retry = true))]
     fn new(
         url: &str,
         version: Option<String>,
         timeout: u64,
         scope: Option<BTreeMap<String, String>>,
+        headers: Option<BTreeMap<String, String>>,
         retry: bool,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let base = Base::new(url, version, timeout, scope, retry, true)?;
+        let base = Base::new(url, version, timeout, scope, headers, retry, true)?;
         Ok(PyClassInitializer::from(base).add_subclass(AsyncClient {}))
     }
 }

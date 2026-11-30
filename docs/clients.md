@@ -49,6 +49,32 @@ request as the `Pisa-Scope` header: `Client::with_scope` in Rust,
 Runs are read and named by name with `get_run` and `name_run` (`getRun`,
 `nameRun` in TypeScript); see [Naming a run](runs.md#naming-a-run).
 
+### Headers
+
+A client may send headers of its own with every request, such as a bearer
+token for a gateway in front of pisa that asks for one (pisa itself has no
+authentication; see [Security](operations.md#security)):
+
+```rust
+let client = pisa_client::Client::new("https://pisa.example.com")?
+    .with_header("authorization", &format!("Bearer {token}"))?;
+```
+
+```python
+client = Client("https://pisa.example.com", headers={"authorization": f"Bearer {token}"})
+```
+
+```ts
+const client = new PisaClient({
+  url: "https://pisa.example.com",
+  headers: { authorization: `Bearer ${token}` },
+});
+```
+
+The Rust and Python clients keep the values out of `Debug` output, and
+refuse a name or value that can't be a header. A token that expires needs a
+new client.
+
 ### Retries
 
 Every client sends a request again by itself, after a random wait that grows

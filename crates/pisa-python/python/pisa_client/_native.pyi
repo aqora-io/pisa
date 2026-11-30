@@ -824,6 +824,7 @@ class Client:
         version: str | None = None,
         timeout: int = 60,
         scope: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
         retry: bool = True,
     ) -> None:
         """`version` selects a worker pool label or alias for checks,
@@ -834,6 +835,9 @@ class Client:
         request in that scope (the `Pisa-Scope` header): what it creates
         carries these labels, and what it names or reaches must, else
         NotFoundError; run names and keys are unique within a scope.
+        `headers` are sent with every request, such as `authorization` with
+        `Bearer <token>` for a gateway in front of the server that asks for
+        one; a name or value that can't be a header raises ValueError.
         `retry` sends a request again, with growing waits, after a 429, and,
         for one that is safe to send twice (reads, checks, tactics, goals,
         probes, creates), after a gateway's 502, 503 or 504 or a dropped
@@ -1386,6 +1390,7 @@ class AsyncClient:
         version: str | None = None,
         timeout: int = 60,
         scope: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
         retry: bool = True,
     ) -> None:
         """`version` selects a worker pool label or alias for checks,
@@ -1396,6 +1401,9 @@ class AsyncClient:
         request in that scope (the `Pisa-Scope` header): what it creates
         carries these labels, and what it names or reaches must, else
         NotFoundError; run names and keys are unique within a scope.
+        `headers` are sent with every request, such as `authorization` with
+        `Bearer <token>` for a gateway in front of the server that asks for
+        one; a name or value that can't be a header raises ValueError.
         `retry` sends a request again, with growing waits, after a 429, and,
         for one that is safe to send twice (reads, checks, tactics, goals,
         probes, creates), after a gateway's 502, 503 or 504 or a dropped

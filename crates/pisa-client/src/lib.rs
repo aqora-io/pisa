@@ -514,16 +514,28 @@ struct Endpoint {
     http: reqwest::Client,
     base: Url,
     retry: RetryPolicy,
+    /// What every request sends: the scope and the client's own headers,
+    /// which `http` was built with.
+    headers: reqwest::header::HeaderMap,
 }
 
 impl Endpoint {
     fn new(base_url: &str) -> Result<Self, Error> {
         let base = Url::parse(base_url).map_err(|e| Error::Url(e.to_string()))?;
+        let headers = reqwest::header::HeaderMap::new();
         Ok(Endpoint {
-            http: http_client(reqwest::header::HeaderMap::new())?,
+            http: http_client(headers.clone())?,
             base,
             retry: RetryPolicy::default(),
+            headers,
         })
+    }
+
+    /// Sends `headers` with every request from now on.
+    fn set_headers(&mut self, headers: reqwest::header::HeaderMap) -> Result<(), Error> {
+        self.http = http_client(headers.clone())?;
+        self.headers = headers;
+        Ok(())
     }
 
     fn url(&self, path: &str) -> Result<Url, Error> {
@@ -710,13 +722,30 @@ impl Client {
     /// keys are unique within a scope. An empty scope sends no header.
     pub fn with_scope(mut self, scope: &BTreeMap<String, String>) -> Result<Self, Error> {
         let scope = pisa_protocol::scope::Scope::new(scope.clone()).map_err(Error::Invalid)?;
-        let mut headers = reqwest::header::HeaderMap::new();
+        let mut headers = self.endpoint.headers.clone();
+        headers.remove(pisa_protocol::scope::HEADER);
         if !scope.is_empty() {
             let value = reqwest::header::HeaderValue::from_str(&scope.header())
                 .map_err(|e| Error::Invalid(format!("the scope can't be a header: {e}")))?;
             headers.insert(pisa_protocol::scope::HEADER, value);
         }
-        self.endpoint.http = http_client(headers)?;
+        self.endpoint.set_headers(headers)?;
+        Ok(self)
+    }
+
+    /// Sends header `name` with `value` with every request, such as
+    /// `authorization` with `Bearer <token>` for a gateway in front of the
+    /// server that asks for one. Naming a header again replaces its value.
+    /// Values are kept out of `Debug` output, as they may be credentials.
+    pub fn with_header(mut self, name: &str, value: &str) -> Result<Self, Error> {
+        let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|e| Error::Invalid(format!("{name:?} can't be a header's name: {e}")))?;
+        let mut value = reqwest::header::HeaderValue::from_str(value)
+            .map_err(|e| Error::Invalid(format!("the value of {name} can't be a header: {e}")))?;
+        value.set_sensitive(true);
+        let mut headers = self.endpoint.headers.clone();
+        headers.insert(name, value);
+        self.endpoint.set_headers(headers)?;
         Ok(self)
     }
 

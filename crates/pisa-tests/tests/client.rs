@@ -1243,9 +1243,37 @@ async fn a_client_keeps_to_its_scope() {
     assert!(Client::new(&c.url("/")).unwrap().with_scope(&bad).is_err());
 }
 
+#[tokio::test]
+async fn a_client_sends_its_headers_and_its_scope() {
+    let scope = BTreeMap::from([("user".to_string(), "a".to_string())]);
+    for header_first in [true, false] {
+        let (url, seen) = scripted(vec![reply("200 OK", "", CHECKED)]).await;
+        let client = Client::new(&url).unwrap();
+        let client = if header_first {
+            let client = client.with_header("Authorization", "Bearer t0k3n").unwrap();
+            client.with_scope(&scope).unwrap()
+        } else {
+            let client = client.with_scope(&scope).unwrap();
+            client.with_header("Authorization", "Bearer t0k3n").unwrap()
+        };
+        assert!(!format!("{client:?}").contains("t0k3n"), "{client:?}");
+        client.check("theorem t : 1 = 1 := rfl").await.unwrap();
+        let seen = seen.lock().unwrap()[0].clone();
+        let header = |name: &str| -> Vec<String> {
+            let values = seen.headers.iter().filter(|(k, _)| k == name);
+            values.map(|(_, v)| v.clone()).collect()
+        };
+        assert_eq!(header("authorization"), ["Bearer t0k3n"], "{header_first}");
+        assert_eq!(header("pisa-scope"), ["user=a"], "{header_first}");
+    }
+    let client = Client::new("http://localhost/").unwrap();
+    assert!(client.clone().with_header("a b", "x").is_err());
+    assert!(client.with_header("authorization", "a\nb").is_err());
+}
+
 /// A server that answers each request with the next of `replies`, raw HTTP
 /// responses, one connection each, and records the requests as method,
-/// path and JSON body.
+/// path, headers and JSON body.
 async fn scripted(
     replies: Vec<String>,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Recorded>>>) {
@@ -1282,16 +1310,22 @@ async fn scripted(
                     );
                 }
             };
-            let mut line = head.lines().next().unwrap().split(' ');
+            let mut lines = head.lines();
+            let mut line = lines.next().unwrap().split(' ');
             let (method, path) = (
                 line.next().unwrap().to_string(),
                 line.next().unwrap().to_string(),
             );
+            let headers = (lines.filter_map(|l| l.split_once(':')))
+                .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
+                .collect();
             let body = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
-            recorded
-                .lock()
-                .unwrap()
-                .push(Recorded { method, path, body });
+            recorded.lock().unwrap().push(Recorded {
+                method,
+                path,
+                headers,
+                body,
+            });
             socket.write_all(reply.as_bytes()).await.unwrap();
         }
     });
@@ -1302,6 +1336,8 @@ async fn scripted(
 struct Recorded {
     method: String,
     path: String,
+    /// Names lowercased.
+    headers: Vec<(String, String)>,
     body: serde_json::Value,
 }
 

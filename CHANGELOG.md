@@ -23,6 +23,9 @@ The first public release.
 - **Packages.**
   - Crates `pisa-protocol` and `pisa-client`.
   - PyPI `pisa-client`.
+  - The Rust and Python clients send headers of their own with every
+    request, such as a gateway's bearer token: `Client::with_header`, and
+    `Client(url, headers={...})`.
   - npm `@aqora/pisa-client` and `@aqora/pisa-react`.
   - The Helm chart, at `oci://ghcr.io/aqora-io/charts/pisa`.
   - The images `ghcr.io/aqora-io/pisa-server` and
