@@ -11,7 +11,8 @@ use pisa_db::description_flags::DescriptionFlags;
 use pisa_protocol::search::{Format, Informal, Query, SnapshotScope};
 use pisa_protocol::version::Versions;
 use pisa_search::corpus::{self, Corpus, Decl, Manifest};
-use pisa_search::engine::{Engine, Lanes};
+use pisa_search::dense::{self, Embedder};
+use pisa_search::engine::{Engine, Lanes, Slot};
 use pisa_search::qdrant::Qdrant;
 use pisa_search::symbols::{self, Symbols};
 use pisa_search::{index, load, points};
@@ -1214,6 +1215,74 @@ async fn a_collection_without_the_conclusion_lane_is_refused() {
     let e = load::load(dir.path(), &q, 1, 0.0).await.unwrap_err();
     assert!(e.to_string().contains("concl"), "{e}");
     q.drop(&collection).await.unwrap();
+}
+
+/// The dense lane embeds the text a search is given for it, instead of the
+/// one the query's fields make.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_given_dense_text_replaces_the_querys() {
+    let Ok(url) = std::env::var("PISA_TEST_QDRANT_URL") else {
+        return;
+    };
+    let q = Qdrant::new(&url, None).unwrap();
+    let env_id = format!("test-{}-dense", std::process::id());
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = corpus();
+    c.manifest.env_id = env_id.clone();
+    // Each declaration's vector is a basis vector of its own.
+    let vectors: HashMap<String, Vec<f32>> = (c.decls.iter().enumerate())
+        .map(|(i, d)| {
+            let mut v = vec![0.0; dense::DIMS];
+            v[i] = 1.0;
+            (d.name.clone(), v)
+        })
+        .collect();
+    index::build(&c, &HashMap::new(), Some(("test", &vectors)), dir.path()).unwrap();
+    load::load(dir.path(), &q, 1, 0.0).await.unwrap();
+    // Nothing answers at this embedder: only cached texts have vectors. Its
+    // blocking client is made, as dropped, off the runtime.
+    let embedder = tokio::task::spawn_blocking(|| Embedder::parse("http://127.0.0.1:9"))
+        .await
+        .unwrap()
+        .unwrap();
+    let symbols = Symbols::parse(symbols::DEFAULT).unwrap();
+    let mut engine = Engine::open(q.clone(), &env_id, symbols, Some(embedder))
+        .await
+        .unwrap();
+    engine.embed_wait = std::time::Duration::from_millis(500);
+    // Every other declaration ties at cosine 0: rank by the lane alone.
+    engine.weights.pagerank = 0.0;
+    let target = "Matrix.trace_one";
+    (engine.cache.lock().unwrap()).put("given".into(), Slot::Ready(vectors[target].clone()));
+    let dense_only = Lanes {
+        dense: true,
+        ..only("")
+    };
+    let query = description("words nobody embedded");
+    let given = engine
+        .search_batch_with(
+            std::slice::from_ref(&query),
+            dense_only,
+            &[Some("given".into())],
+        )
+        .await
+        .unwrap();
+    assert_eq!(given[0].hits.first().map(|h| h.name.as_str()), Some(target));
+    let own = engine
+        .search_batch_with(&[query], dense_only, &[None])
+        .await
+        .unwrap();
+    assert!(own[0].hits.is_empty(), "{:?}", own[0].hits[0].name);
+    // The embedder's blocking client can't be dropped on the runtime.
+    tokio::task::spawn_blocking(move || drop(engine))
+        .await
+        .unwrap();
+    for c in [
+        points::collection(&env_id),
+        points::entries_collection(&env_id),
+    ] {
+        q.drop(&c).await.unwrap();
+    }
 }
 
 /// A definition's hit, and its detail, say what it is defined as; a

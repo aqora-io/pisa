@@ -176,6 +176,9 @@ pub struct Engine {
     pub cache: Arc<Mutex<LruCache<String, Slot>>>,
     /// How long a search waits for its query's vector ([`EMBED_WAIT`]).
     pub embed_wait: Duration,
+    /// The most hits a query gets ([`MAX_LIMIT`]); evaluation may ask for
+    /// all the fusion's candidates.
+    pub max_limit: usize,
     /// A permit for each query embedding request running.
     running: Arc<Semaphore>,
 }
@@ -311,6 +314,7 @@ impl Engine {
             description_flags: None,
             cache: Arc::new(Mutex::new(LruCache::new(QUERY_VECTORS))),
             embed_wait: EMBED_WAIT,
+            max_limit: MAX_LIMIT,
             running: Arc::new(Semaphore::new(MAX_EMBEDDINGS)),
         })
     }
@@ -375,6 +379,17 @@ impl Engine {
         queries: &[Query],
         lanes: Lanes,
     ) -> Result<Vec<QueryResult>, SearchError> {
+        self.search_batch_with(queries, lanes, &[]).await
+    }
+
+    /// As [`Engine::search_batch`], with the dense lane embedding `dense[i]`,
+    /// where given, instead of the text query `i`'s fields make.
+    pub async fn search_batch_with(
+        &self,
+        queries: &[Query],
+        lanes: Lanes,
+        dense: &[Option<String>],
+    ) -> Result<Vec<QueryResult>, SearchError> {
         let queries: Vec<Query> = (queries.iter())
             .map(|q| Query {
                 snapshots: in_request_scope(&q.snapshots),
@@ -383,6 +398,11 @@ impl Engine {
             .collect();
         let queries = queries.as_slice();
         let mut parsed: Vec<Parsed> = queries.iter().map(parse).collect();
+        for (p, text) in parsed.iter_mut().zip(dense) {
+            if let Some(text) = text {
+                p.dense_text = text.clone();
+            }
+        }
         let known = self.known_names(&parsed).await?;
         for p in &mut parsed {
             p.resolve(&known);
@@ -452,7 +472,7 @@ impl Engine {
                     .total_cmp(&a.score)
                     .then_with(|| a.payload.name.cmp(&b.payload.name))
             });
-            c.truncate(q.limit.min(MAX_LIMIT));
+            c.truncate(q.limit.min(self.max_limit));
             picked.push(c);
         }
         let entries = self.hit_entries(queries, &picked).await?;
@@ -768,7 +788,7 @@ impl Engine {
         if let Some(name) = exact {
             terms.push(json!({"mult": [w.exact, is("name", name)]}));
         }
-        let limit = (q.limit.min(MAX_LIMIT) * 3).max(30).min(w.depth);
+        let limit = (q.limit.min(self.max_limit) * 3).max(30).min(w.depth);
         Some(json!({
             "prefetch": [{
                 "prefetch": prefetch,

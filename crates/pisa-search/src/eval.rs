@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::engine::Lanes;
-use crate::engine::{Engine, Weights};
+use crate::engine::{Engine, Weights, parse};
 
 pub const MATHLIB_QR_URL: &str = "https://raw.githubusercontent.com/frenzymath/LeanSearch-v2/94f4888cbaf9f4322535755f86cbac690ec18080/benchmark/MathlibQR.json";
 
@@ -26,9 +26,6 @@ pub const STYLES: [&str; 6] = [
     "q3_nickname",
     "q4_special_case",
 ];
-
-/// Hits asked for per query: the most a search returns.
-const HITS: usize = 50;
 
 /// An evaluation set: queries, each with the declarations it should find.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,12 +194,19 @@ pub struct Metrics {
     pub ndcg10: f64,
 }
 
+/// Ranks past this count as not found, so that reports compare whatever
+/// `--limit` their runs asked for: the most hits a search returns.
+const COUNTED: usize = 50;
+
 impl Metrics {
     /// One query, by the rank of each of its answers: R@k is the share of
     /// answers in the first k hits (for one answer, whether it is there),
     /// MRR is at the first answer found, and nDCG@10 is against the best
     /// ranking its answers allow.
     fn add(&mut self, ranks: &[Option<usize>]) {
+        let ranks: Vec<Option<usize>> = (ranks.iter())
+            .map(|r| r.filter(|r| *r <= COUNTED))
+            .collect();
         self.queries += 1;
         let n = ranks.len().max(1) as f64;
         let within =
@@ -243,6 +247,91 @@ impl Metrics {
     }
 }
 
+/// How a description written for a query, apart from the set, is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Describe {
+    /// The dense lane embeds the description instead of the query.
+    Dense,
+    /// The dense lane embeds the description, then the query.
+    DenseAndQuery,
+    /// The description is sent as the query's `description` field.
+    Field,
+}
+
+impl Describe {
+    /// What a configuration's label gets.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Describe::Dense => "+desc",
+            Describe::DenseAndQuery => "+desc+orig",
+            Describe::Field => "+desc-field",
+        }
+    }
+}
+
+/// The query to send for `query` with `description` used as `how` says, and
+/// the dense lane's text when it replaces the one the query makes.
+pub fn described(query: &Query, description: &str, how: Describe) -> (Query, Option<String>) {
+    match how {
+        Describe::Dense => (query.clone(), Some(description.to_string())),
+        Describe::DenseAndQuery => (
+            query.clone(),
+            Some(format!("{description}\n{}", parse(query).dense_text)),
+        ),
+        Describe::Field => (
+            Query {
+                description: Some(description.to_string()),
+                ..query.clone()
+            },
+            None,
+        ),
+    }
+}
+
+/// One query's outcome under one configuration, for comparing
+/// configurations query by query.
+#[derive(Debug, Serialize)]
+pub struct Record {
+    pub set: String,
+    pub config: String,
+    pub id: String,
+    pub style: String,
+    pub split: Split,
+    /// The answers as the index has them.
+    pub answers: Vec<String>,
+    pub exclude: Vec<String>,
+    pub ranks: Vec<Option<usize>>,
+    pub hits: Vec<RecordHit>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecordHit {
+    pub name: String,
+    /// The `to_additive` counterpart folded into the hit.
+    pub sibling: Option<String>,
+    pub score: f64,
+}
+
+fn record(set: &str, config: &str, item: &Item, answers: &[String], hits: &[Hit]) -> Record {
+    Record {
+        set: set.to_string(),
+        config: config.to_string(),
+        id: item.id.clone(),
+        style: item.style.clone(),
+        split: item.split,
+        answers: answers.to_vec(),
+        exclude: item.exclude.clone(),
+        ranks: ranks(answers, hits, &item.exclude),
+        hits: (hits.iter())
+            .map(|h| RecordHit {
+                name: h.name.clone(),
+                sibling: h.flags.additive_sibling.clone(),
+                score: h.score,
+            })
+            .collect(),
+    }
+}
+
 pub struct Report {
     pub set: String,
     pub split: Option<Split>,
@@ -254,21 +343,31 @@ pub struct Report {
     pub missing: Vec<String>,
     /// (lanes label, style or "all") → metrics.
     pub rows: BTreeMap<(String, String), Metrics>,
+    /// Each scored item's record under each configuration.
+    pub records: Vec<Record>,
 }
+
+/// A way to run a set: its label, lanes and weights, and how each query's
+/// written description is used, if at all.
+pub type Config = (String, Lanes, Weights, Option<Describe>);
 
 /// Queries sent per search request.
 const BATCH: usize = 64;
 
-/// Runs every item of `set` in `split` (all when `None`) under each `(label,
-/// lanes, weights)` configuration.
+/// Runs every item of `set` in `split` (all when `None`) under each
+/// configuration, each query asking for the engine's `max_limit` hits.
+/// With `descriptions` (written descriptions by item id), only the items
+/// that have one are run.
 pub async fn run(
     engine: &mut Engine,
     set: &Set,
     split: Option<Split>,
-    configs: &[(String, Lanes, Weights)],
+    configs: &[Config],
+    descriptions: Option<&HashMap<String, String>>,
 ) -> anyhow::Result<Report> {
     let items: Vec<&Item> = (set.items.iter())
         .filter(|i| split.is_none_or(|s| i.split == s))
+        .filter(|i| descriptions.is_none_or(|d| d.contains_key(&i.id)))
         .collect();
     let mut names: Vec<String> = items.iter().flat_map(|i| i.answers.clone()).collect();
     names.sort();
@@ -299,24 +398,33 @@ pub async fn run(
         }
     }
     let mut rows: BTreeMap<(String, String), Metrics> = BTreeMap::new();
-    for (label, lanes, weights) in configs {
+    let mut records = Vec::new();
+    for (label, lanes, weights, describe) in configs {
         engine.weights = weights.clone();
         for chunk in scored.chunks(BATCH) {
-            let queries: Vec<Query> = chunk
+            let (queries, dense): (Vec<Query>, Vec<Option<String>>) = chunk
                 .iter()
-                .map(|(item, _)| Query {
-                    limit: HITS,
-                    ..item.query.clone()
+                .map(|(item, _)| {
+                    let query = Query {
+                        limit: engine.max_limit,
+                        ..item.query.clone()
+                    };
+                    let written = descriptions.and_then(|d| d.get(&item.id));
+                    match (describe, written) {
+                        (Some(how), Some(text)) => described(&query, text, *how),
+                        _ => (query, None),
+                    }
                 })
-                .collect();
-            let results = engine.search_batch(&queries, *lanes).await?;
+                .unzip();
+            let results = engine.search_batch_with(&queries, *lanes, &dense).await?;
             for ((item, answers), r) in chunk.iter().zip(results) {
-                let ranks = ranks(answers, &r.hits, &item.exclude);
+                let rec = record(&set.name, label, item, answers, &r.hits);
                 for key in [item.style.as_str(), "all"] {
                     rows.entry((label.clone(), key.to_string()))
                         .or_default()
-                        .add(&ranks);
+                        .add(&rec.ranks);
                 }
+                records.push(rec);
             }
         }
     }
@@ -328,6 +436,7 @@ pub async fn run(
         unanswered,
         missing,
         rows,
+        records,
     })
 }
 
@@ -422,6 +531,18 @@ mod tests {
         assert!(close(m.mrr, (1.0 + 0.25) / 3.0));
         let ndcg = (1.0 + 1.0 / 5f64.log2()) / 3.0;
         assert!(close(m.ndcg10, ndcg), "{}", m.ndcg10);
+    }
+
+    /// Metrics count the first 50 hits only, however many a run asks for,
+    /// so that a report with a larger `--limit` compares with the others.
+    #[test]
+    fn metrics_ignore_ranks_past_fifty() {
+        let mut m = Metrics::default();
+        m.add(&[Some(60)]);
+        m.add(&[Some(50)]);
+        let m = m.finish();
+        assert!(close(m.mrr, 1.0 / 50.0 / 2.0), "{}", m.mrr);
+        assert!(close(m.r50, 0.5), "{}", m.r50);
     }
 
     /// With several answers, R@k is the share found within k, MRR is at the
@@ -574,6 +695,60 @@ mod tests {
         assert_eq!(back.about, set.about);
         assert_eq!(back.items.len(), 2);
         assert_eq!(back.items[1].answers, ["A"]);
+    }
+
+    /// A description written for a query replaces the dense lane's text,
+    /// comes before it, or goes in the query's `description` field.
+    #[test]
+    fn a_written_description_is_used_as_asked() {
+        let q = Query {
+            latex: Some("a^2 + b^2 = c^2".into()),
+            ..Default::default()
+        };
+        let d = "The Pythagorean theorem.";
+        let (sent, dense) = described(&q, d, Describe::Dense);
+        assert_eq!((sent.latex, sent.description), (q.latex.clone(), None));
+        assert_eq!(dense.as_deref(), Some(d));
+        let (_, dense) = described(&q, d, Describe::DenseAndQuery);
+        assert_eq!(
+            dense.as_deref(),
+            Some("The Pythagorean theorem.\na^2 + b^2 = c^2")
+        );
+        let (sent, dense) = described(&q, d, Describe::Field);
+        assert_eq!(sent.description.as_deref(), Some(d));
+        assert_eq!(sent.latex, q.latex);
+        assert_eq!(dense, None);
+    }
+
+    /// A query's record ranks its answers past excluded hits and keeps the
+    /// hits as returned, folded counterparts included.
+    #[test]
+    fn a_record_keeps_ranks_and_hits() {
+        let item = Item {
+            id: "add_comm#q".into(),
+            style: "q".into(),
+            split: Split::Dev,
+            query: Query::default(),
+            answers: vec!["add_comm".into()],
+            exclude: vec!["self_thm".into()],
+            source: None,
+        };
+        let hits = [hit("self_thm", None), hit("mul_comm", Some("add_comm"))];
+        let r = record("S", "fused", &item, &item.answers, &hits);
+        assert_eq!(r.ranks, [Some(1)]);
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "set": "S", "config": "fused", "id": "add_comm#q", "style": "q",
+                "split": "dev", "answers": ["add_comm"], "exclude": ["self_thm"],
+                "ranks": [1],
+                "hits": [
+                    {"name": "self_thm", "sibling": null, "score": 0.0},
+                    {"name": "mul_comm", "sibling": "add_comm", "score": 0.0},
+                ],
+            })
+        );
     }
 
     #[test]

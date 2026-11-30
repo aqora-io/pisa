@@ -265,6 +265,21 @@ struct EvalArgs {
     /// Write the report here as well as to stdout.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Hits asked for per query; past the 50 a search returns, up to the
+    /// fusion's candidates, e.g. for a reranker to rescore.
+    #[arg(long, default_value_t = 50)]
+    limit: usize,
+    /// Write each query's ranks and hits, per configuration, here as JSON
+    /// lines, to compare configurations query by query.
+    #[arg(long)]
+    per_query: Option<PathBuf>,
+    /// Descriptions written for queries, a JSON object by item id. Only
+    /// those items are run: as they are, and once per `--describe-mode`.
+    #[arg(long)]
+    describe: Option<PathBuf>,
+    /// How a written description is used; repeat for several.
+    #[arg(long, value_enum, requires = "describe")]
+    describe_mode: Vec<pisa_search::eval::Describe>,
 }
 
 #[derive(clap::Args)]
@@ -773,11 +788,20 @@ async fn eval(
         fused_only,
         embedder,
         out,
+        limit,
+        per_query,
+        describe,
+        describe_mode,
     }: EvalArgs,
 ) -> anyhow::Result<()> {
     let mut engine = open_engine(&qdrant, &version, embedder).await?;
     engine.cache = std::sync::Arc::new(std::sync::Mutex::new(lru::LruCache::unbounded()));
     engine.embed_wait = engine::EMBED_TIMEOUT + std::time::Duration::from_secs(1);
+    engine.max_limit = limit;
+    let descriptions: Option<std::collections::HashMap<String, String>> = match &describe {
+        Some(path) => Some(serde_json::from_slice(&std::fs::read(path)?)?),
+        None => None,
+    };
     let weights: Vec<Weights> = if weights.is_empty() {
         vec![Weights::default()]
     } else {
@@ -798,23 +822,38 @@ async fn eval(
         "name MathlibQR with --data or a set with --set"
     );
     let labels = engine::weight_labels(weights.len());
+    let modes: Vec<Option<pisa_search::eval::Describe>> = std::iter::once(None)
+        .chain(describe_mode.into_iter().map(Some))
+        .collect();
     let mut configs = Vec::new();
     for (w, suffix) in weights.iter().zip(&labels) {
         for (label, lanes) in engine::lane_configs(fused_only) {
-            configs.push((format!("{label}{suffix}"), lanes, w.clone()));
+            for mode in &modes {
+                let how = mode.map_or("", |m| m.suffix());
+                configs.push((format!("{label}{suffix}{how}"), lanes, w.clone(), *mode));
+            }
         }
     }
     let mut report = String::new();
+    let mut records = String::new();
     for s in &sets {
-        let r = pisa_search::eval::run(&mut engine, s, split, &configs).await?;
+        let r =
+            pisa_search::eval::run(&mut engine, s, split, &configs, descriptions.as_ref()).await?;
         if !report.is_empty() {
             report.push('\n');
         }
         report.push_str(&r.markdown(engine.env_id()));
+        for rec in &r.records {
+            records.push_str(&serde_json::to_string(rec)?);
+            records.push('\n');
+        }
     }
     print!("{report}");
     if let Some(out) = out {
         std::fs::write(out, report)?;
+    }
+    if let Some(path) = per_query {
+        std::fs::write(path, records)?;
     }
     drop_blocking(engine).await;
     Ok(())
