@@ -158,6 +158,8 @@ does the same for each item. Every other failure is raised, with the API's
 | `not_found` | 404 | `Error::Server` | `NotFoundError` | `isNotFoundError` |
 | `conflict` | 409 | `Error::Server` | `ConflictError` | `isConflictError` |
 | `internal` | 500 | `Error::Server` | `InternalError` | `isPisaError(e, "internal")` |
+| `unauthorized` | 401 | `Error::Server` | `UnauthorizedError` | `isPisaError(e, "unauthorized")` |
+| `forbidden` | 403 | `Error::Server` | `ForbiddenError` | `isPisaError(e, "forbidden")` |
 | No answer | | `Error::Http` | `PisaError`, `kind` None | `network`, or `aborted` |
 
 - Every Python class is a `PisaError`, with `.kind`, `.status`, `.message`
@@ -178,6 +180,10 @@ does the same for each item. Every other failure is raised, with the API's
   proof search is an ordinary dead end. `capacity`, `unavailable` and
   `worker_lost` reach the caller once the client's retries have run out:
   retry later.
+- `unauthorized` and `forbidden` come from a gateway in front of pisa,
+  never from pisa itself (see [Headers](#headers)). They aren't sent again.
+- Rust's `ErrorKind` is `#[non_exhaustive]`: more kinds may come in a minor
+  release, so a `match` on one needs a `_` arm.
 
 ## Rust
 

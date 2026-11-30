@@ -34,11 +34,13 @@ from .errors import (
     BadRequestError,
     CapacityError,
     ConflictError,
+    ForbiddenError,
     InternalError,
     LeanError,
     LimitError,
     NotFoundError,
     PisaError,
+    UnauthorizedError,
 )
 
 __all__ = [
@@ -52,4 +54,6 @@ __all__ = [
     "BadRequestError",
     "ConflictError",
     "InternalError",
+    "UnauthorizedError",
+    "ForbiddenError",
 ]

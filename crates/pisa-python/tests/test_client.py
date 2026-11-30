@@ -24,9 +24,11 @@ from pisa_client import (
     CapacityError,
     Client,
     ConflictError,
+    ForbiddenError,
     LeanError,
     NotFoundError,
     PisaError,
+    UnauthorizedError,
 )
 
 BIN = Path(os.environ.get("PISA_BIN_DIR", Path(__file__).parents[3] / "target" / "debug"))
@@ -304,6 +306,21 @@ def test_a_client_sends_its_headers_and_its_scope():
         server.shutdown()
     with pytest.raises(ValueError):
         Client(url, headers={"a b": "x"})
+
+
+def test_a_gateways_refusal_is_raised_as_its_class_and_not_sent_again():
+    json = {"content-type": "application/json"}
+    for status, kind, error in [(401, "unauthorized", UnauthorizedError), (403, "forbidden", ForbiddenError)]:
+        body = '{"error": {"kind": "%s", "message": "no"}}' % kind
+        # A second answer, which a client that sent it again would get.
+        url, seen, server = stub([(status, json, body)] * 2)
+        try:
+            with pytest.raises(error) as e:
+                Client(url).check("#check Nat")
+            assert (e.value.kind, e.value.status, e.value.message) == (kind, status, "no")
+            assert seen == [("POST", "/check")]
+        finally:
+            server.shutdown()
 
 
 def test_a_gateways_errors_are_retried_and_read_as_capacity():

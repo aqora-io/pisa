@@ -1913,8 +1913,11 @@ export interface components {
              */
             timing?: components["schemas"]["Timing"];
         };
-        /** @enum {string} */
-        ErrorKind: "timeout" | "out_of_memory" | "crash" | "recursion_limit" | "heartbeat_limit" | "policy" | "lean" | "capacity" | "unavailable" | "worker_lost" | "bad_request" | "not_found" | "conflict" | "internal";
+        /**
+         * @description What went wrong. Minor releases may add kinds.
+         * @enum {string}
+         */
+        ErrorKind: "timeout" | "out_of_memory" | "crash" | "recursion_limit" | "heartbeat_limit" | "policy" | "lean" | "capacity" | "unavailable" | "worker_lost" | "bad_request" | "not_found" | "conflict" | "internal" | "unauthorized" | "forbidden";
         /** @description The body of every non-2xx response. */
         ErrorResponse: {
             error: components["schemas"]["Error"];

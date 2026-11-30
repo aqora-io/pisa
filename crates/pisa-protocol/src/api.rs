@@ -63,8 +63,10 @@ fn default_timeout() -> u64 {
     60
 }
 
+/// What went wrong. Minor releases may add kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorKind {
     /// Lean ran past the request's time limit.
     Timeout,
@@ -102,6 +104,13 @@ pub enum ErrorKind {
     /// a run to accept has heads to settle.
     Conflict,
     Internal,
+    /// A gateway in front of the server refused the request's credentials:
+    /// there were none, or they aren't valid. pisa itself never answers
+    /// this, as it has no authentication.
+    Unauthorized,
+    /// A gateway in front of the server knows who sent the request, and
+    /// refuses it. pisa itself never answers this.
+    Forbidden,
 }
 
 impl ErrorKind {
@@ -121,6 +130,8 @@ impl ErrorKind {
             ErrorKind::NotFound => 404,
             ErrorKind::Conflict => 409,
             ErrorKind::Internal => 500,
+            ErrorKind::Unauthorized => 401,
+            ErrorKind::Forbidden => 403,
         }
     }
 
@@ -1668,9 +1679,13 @@ impl CreateSnapshotResponse {
                 | ErrorKind::HeartbeatLimit,
             ) => Refusal::Limit,
             Some(ErrorKind::Conflict) if !self.heads.is_empty() => Refusal::Conflict,
-            Some(ErrorKind::Conflict | ErrorKind::BadRequest | ErrorKind::NotFound) => {
-                Refusal::Request
-            }
+            Some(
+                ErrorKind::Conflict
+                | ErrorKind::BadRequest
+                | ErrorKind::NotFound
+                | ErrorKind::Unauthorized
+                | ErrorKind::Forbidden,
+            ) => Refusal::Request,
             Some(
                 ErrorKind::Capacity
                 | ErrorKind::Unavailable
@@ -2918,6 +2933,22 @@ pub fn messages(ms: Vec<repl::Message>) -> Vec<Message> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_gateways_refusals_have_kinds_of_their_own() {
+        for (kind, name, status) in [
+            (ErrorKind::Unauthorized, "unauthorized", 401),
+            (ErrorKind::Forbidden, "forbidden", 403),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(name));
+            assert_eq!(
+                serde_json::from_value::<ErrorKind>(json!(name)).unwrap(),
+                kind
+            );
+            assert_eq!(kind.status(), status);
+            assert_eq!(kind.retry_after(), None);
+        }
+    }
 
     #[test]
     fn a_refusal_says_what_to_do_next() {

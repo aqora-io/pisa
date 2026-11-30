@@ -317,6 +317,8 @@ const ERROR_KINDS: ReadonlySet<string> = new Set<ErrorKind>([
   "not_found",
   "conflict",
   "internal",
+  "unauthorized",
+  "forbidden",
 ]);
 
 /** A client of one pisa server. Every method returns the response's JSON, or

@@ -1895,6 +1895,7 @@
         "type": "object"
       },
       "ErrorKind": {
+        "description": "What went wrong. Minor releases may add kinds.",
         "enum": [
           "timeout",
           "out_of_memory",
@@ -1909,7 +1910,9 @@
           "bad_request",
           "not_found",
           "conflict",
-          "internal"
+          "internal",
+          "unauthorized",
+          "forbidden"
         ],
         "type": "string"
       },

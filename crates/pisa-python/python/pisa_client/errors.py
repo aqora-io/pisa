@@ -67,6 +67,17 @@ class InternalError(PisaError):
     """The server failed (kind ``internal``)."""
 
 
+class UnauthorizedError(PisaError):
+    """A gateway in front of the server refused the client's credentials:
+    there were none, or they aren't valid (kind ``unauthorized``, 401). Send
+    a valid token; pisa itself never raises this."""
+
+
+class ForbiddenError(PisaError):
+    """A gateway in front of the server knows the client, and refuses the
+    request (kind ``forbidden``, 403); pisa itself never raises this."""
+
+
 _CLASSES = {
     "lean": LeanError,
     "policy": LeanError,
@@ -82,6 +93,8 @@ _CLASSES = {
     "bad_request": BadRequestError,
     "conflict": ConflictError,
     "internal": InternalError,
+    "unauthorized": UnauthorizedError,
+    "forbidden": ForbiddenError,
 }
 
 

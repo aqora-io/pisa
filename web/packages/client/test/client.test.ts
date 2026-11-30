@@ -509,6 +509,19 @@ describe("PisaClient", () => {
     expect(await client.check("x").catch((e: unknown) => e)).toMatchObject({ kind: "bad_response", status: 200 });
   });
 
+  it("throws a gateway's refusal as unauthorized or forbidden, and sends it once", async () => {
+    for (const [kind, status] of [
+      ["unauthorized", 401],
+      ["forbidden", 403],
+    ] as const) {
+      const { client, sent } = recording(() => json({ error: { kind, message: "no" } }, status), "/api/", true);
+      const e = await client.check("x").catch((e: unknown) => e);
+      expect(e).toMatchObject({ kind, status, message: "no" });
+      expect(isPisaError(e, kind)).toBe(true);
+      expect(sent).toHaveLength(1);
+    }
+  });
+
   it("keeps a recursion or heartbeat limit's kind and message", async () => {
     let kind = "recursion_limit";
     const { client } = recording(() =>

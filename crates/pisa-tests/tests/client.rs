@@ -1450,6 +1450,32 @@ async fn a_lost_jobs_error_says_whether_to_send_it_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gateways_refusal_is_read_as_its_kind_and_not_sent_again() {
+    for (status, kind) in [
+        ("401 Unauthorized", ErrorKind::Unauthorized),
+        ("403 Forbidden", ErrorKind::Forbidden),
+    ] {
+        let name = serde_json::to_value(kind).unwrap();
+        let body = format!(r#"{{"error": {{"kind": {name}, "message": "no"}}}}"#);
+        let refusal = reply(status, "", &body);
+        // A second answer, which a client that sent it again would get.
+        let (url, seen) = scripted(vec![refusal.clone(), refusal]).await;
+        match eager(&url).check("#check Nat").await {
+            Err(Error::Server {
+                status: code,
+                kind: got,
+                message,
+                ..
+            }) => {
+                assert_eq!((code, got, message.as_str()), (kind.status(), kind, "no"))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1, "{status}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_sends_again_what_may_have_run_only_when_nothing_did() {
     let named = r#"{"name": "r", "root": "v~a", "heads": ["v~a"]}"#;
     // Naming a run again after a 502 might name it twice: the error is

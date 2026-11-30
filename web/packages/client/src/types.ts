@@ -198,6 +198,8 @@ export const ERROR_STATUS: Readonly<Record<ErrorKind, number>> = {
   not_found: 404,
   conflict: 409,
   internal: 500,
+  unauthorized: 401,
+  forbidden: 403,
 };
 
 /** `GET /snapshots`' query. */

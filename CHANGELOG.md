@@ -26,6 +26,10 @@ The first public release.
   - The Rust and Python clients send headers of their own with every
     request, such as a gateway's bearer token: `Client::with_header`, and
     `Client(url, headers={...})`.
+  - The error kinds `unauthorized` (401) and `forbidden` (403), which a
+    gateway in front of pisa answers and pisa itself never does: Python's
+    `UnauthorizedError` and `ForbiddenError`. Rust's `ErrorKind` is
+    `#[non_exhaustive]`, so later kinds come in minor releases.
   - npm `@aqora/pisa-client` and `@aqora/pisa-react`.
   - The Helm chart, at `oci://ghcr.io/aqora-io/charts/pisa`.
   - The images `ghcr.io/aqora-io/pisa-server` and

@@ -457,6 +457,13 @@ kind is an `Error::Server` with its `kind`, `status`, `message` and
 | `not_found` | 404 | An unknown or expired job, document, session or state; an unknown snapshot, run, declaration or endpoint; or one outside the request's scope | `NotFoundError` | `isNotFoundError` |
 | `conflict` | 409 | What the request names has moved on; see [Conflicts](#conflicts) | `ConflictError` | `isConflictError` |
 | `internal` | 500 | A bug | `InternalError` | `isPisaError(e, "internal")` |
+| `unauthorized` | 401 | A gateway in front of the server refused the request's credentials: none, or not valid | `UnauthorizedError` | `isPisaError(e, "unauthorized")` |
+| `forbidden` | 403 | A gateway in front of the server knows the caller, and refuses the request | `ForbiddenError` | `isPisaError(e, "forbidden")` |
+
+pisa itself has no authentication and never answers `unauthorized` or
+`forbidden`; they are for a gateway in front of it (see
+[Security](operations.md#security)), which answers in pisa's shape so that
+the clients read them. No client sends such a request again.
 
 Every Python class is a `PisaError`, which is also what Python raises, with
 `kind` and `status` `None`, when the server can't be reached. TypeScript's
