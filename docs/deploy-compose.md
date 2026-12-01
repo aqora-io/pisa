@@ -151,7 +151,8 @@ passes to the servers or workers, which
 | `PISA_SEARCH_EMBEDDER` | `openai+https://api.scaleway.ai/v1?model=qwen3-embedding-8b&key_env=SCW_SECRET_KEY` | The embedding server for queries and snapshot declarations; it must serve the model that embedded the bundle |
 | `SCW_SECRET_KEY` | empty | The Scaleway key the default embedder reads |
 | `PISA_SEARCH_DESCRIBE_MODEL` | empty | A Claude or OpenAI model that describes snapshot declarations for search, which sends their code to that provider (see [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model)) |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | empty | Keys for the describe model |
+| `PISA_SEARCH_QUERY_DESCRIBE_MODEL` | empty | A Claude or OpenAI model that describes queries written in LaTeX or Lean before they are embedded, which sends those queries to that provider (see [Describing formal queries](search.md#describing-formal-queries)) |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | empty | Keys for the describe models |
 | `PISA_CORS_ORIGINS` | empty | Origins whose pages may call the API from a browser |
 | `PISA_SLOTS`, `PISA_MEMORY_MAX_MB`, `PISA_MAX_RSS_MB`, `PISA_BEAM_SLOTS`, `PISA_BEAM_MEMORY_MAX_MB` | see [Memory](#memory) | The workers' processes and their limits |
 | `PISA_BEAM_DOCUMENTS` | `4` | Documents each Beam process keeps open |

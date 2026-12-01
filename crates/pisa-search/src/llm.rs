@@ -91,6 +91,12 @@ impl Llm {
     }
 }
 
+/// The API key in `var`, whose value is `value`; blank counts as unset, as
+/// Compose passes an unset variable.
+pub(crate) fn key(var: &str, value: Option<String>) -> anyhow::Result<String> {
+    (value.filter(|k| !k.trim().is_empty())).ok_or_else(|| anyhow::anyhow!("{var} is not set"))
+}
+
 /// Sends a request, retrying rate limits, overload, server errors and dropped
 /// connections with backoff (honouring `retry-after`).
 pub(crate) async fn send<T: DeserializeOwned>(
@@ -173,6 +179,16 @@ pub fn cost(model: &str, u: &Usage) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Compose passes an unset variable as an empty one: that is no key.
+    #[test]
+    fn an_empty_key_is_no_key() {
+        assert_eq!(key("K", Some("sk-1".into())).unwrap(), "sk-1");
+        for missing in [None, Some(String::new()), Some("  ".into())] {
+            let e = key("K", missing).unwrap_err();
+            assert_eq!(e.to_string(), "K is not set");
+        }
+    }
 
     #[test]
     fn costs_count_cache_reads_and_writes() {

@@ -317,5 +317,10 @@ them: [Retention](snapshots.md#retention).
   descriptions. `/health`'s `search.describe_model` names the model, or is
   `null` when none gets snapshot code. What goes where:
   [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model).
+- **Queries can leave the deployment.** With
+  `PISA_SEARCH_QUERY_DESCRIBE_MODEL` set, every server sends the queries it
+  gets in LaTeX or Lean, which may come from unpublished work, to that
+  model's provider to be described. What is sent:
+  [What query description sends to a model](search.md#what-query-description-sends-to-a-model).
 - **Keys** go in Secrets: `search.secret`, `search.qdrant.apiKeySecret` and
   `store.s3.credentialsSecret` in the chart.

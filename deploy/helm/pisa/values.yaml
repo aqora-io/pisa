@@ -228,6 +228,11 @@ search:
   describeModel: ""
   # LLM and embedding requests in flight for snapshots.
   describeConcurrency: 8
+  # Claude or OpenAI model that describes queries written in LaTeX or Lean
+  # in plain English before they are embedded, so those queries go to that
+  # provider; empty for none. What is sent, and to whom: docs/search.md,
+  # "What query description sends to a model".
+  queryDescribeModel: ""
   # An existing Secret with the API keys, under these keys; missing ones are skipped.
   secret:
     name: ""

@@ -233,6 +233,10 @@ Qdrant subchart (`qdrant.enabled`, 3 nodes) or one you run
   `search.describeModel` has a Claude or OpenAI model describe every
   snapshot declaration, which sends all snapshot code to that provider (see
   [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model)).
+- `search.queryDescribeModel` has a Claude or OpenAI model describe queries
+  written in LaTeX or Lean before they are embedded, which sends those
+  queries to that provider (see
+  [Describing formal queries](search.md#describing-formal-queries)).
 
 Load each bundle into Qdrant once, and after each rebuild, for example
 through a port-forward. The server image has `pisa-search`:
@@ -430,6 +434,7 @@ request what the processes may use.
 | `search.snapshots` | `true` | Search the workers' snapshots; the replica holding a lease in the database indexes them (`PISA_SEARCH_SNAPSHOTS`) |
 | `search.describeModel` | `""` | A Claude or OpenAI model that describes every snapshot declaration, so all snapshot code goes to that provider; empty for none (`PISA_SEARCH_DESCRIBE_MODEL`) |
 | `search.describeConcurrency` | `8` | Model and embedding requests in flight for snapshots (`PISA_SEARCH_DESCRIBE_CONCURRENCY`) |
+| `search.queryDescribeModel` | `""` | A Claude or OpenAI model that describes queries written in LaTeX or Lean before they are embedded, so those queries go to that provider; empty for none (`PISA_SEARCH_QUERY_DESCRIBE_MODEL`) |
 | `search.secret.name` | `""` | An existing Secret with the API keys; missing keys are skipped |
 | `search.secret.scwSecretKey` | `SCW_SECRET_KEY` | Its key for `SCW_SECRET_KEY` |
 | `search.secret.anthropicApiKey` | `ANTHROPIC_API_KEY` | Its key for `ANTHROPIC_API_KEY` |

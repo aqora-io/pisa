@@ -233,6 +233,33 @@ A slow embedding goes on in the background, for up to 60 s, and the result has
 keeps the last 1,024 query vectors, and a search for text that is already
 being embedded waits for that request rather than sending another.
 
+### Describing formal queries
+
+A query written in LaTeX or Lean embeds far from the descriptions the index
+embeds. Send a plain-English `description` along with `latex`, `pattern` or
+`text`, and the dense lane embeds both: that is the cheapest way to better
+results for formulas. With `PISA_SEARCH_QUERY_DESCRIBE_MODEL` set (and an
+embedder), the server writes that description itself:
+
+- **Which queries.** Those with no `description` whose `latex`, `pattern`
+  or `text` is LaTeX or Lean: what `text` classification calls LaTeX or Lean,
+  or prose that is mostly formula, such as code in backticks or math between
+  dollar signs. Goals aren't described (for premise search it barely helps),
+  nor are names or plain words.
+- **What changes.** The model writes a sentence or two, and the dense lane
+  embeds the description, then the query; the other lanes read the query as
+  written.
+- **Waiting.** A search waits up to 2 s for the description. A later one is
+  kept, so asking again uses it. A failure, or 16 descriptions already being
+  written, leaves the query embedded as written, with a warning. Each server
+  keeps the last 1,024 descriptions.
+- **What it gains.** With Claude Haiku 5.5, about a second and $0.0001 a
+  query. MathlibQR's LaTeX and Lean-style queries' R@10 rose by 0.126, the
+  physics papers' formulas' by 0.100, and no evaluation set lost
+  (`search/bench/2026-11-30`).
+- **Privacy.** Described queries go to the model's provider: see
+  [What query description sends to a model](#what-query-description-sends-to-a-model).
+
 ### POST /resolve
 
 `{names, snapshots?, version?}` → `{version, results: [{name, exists,
@@ -407,6 +434,32 @@ no snapshot code is sent to one (also when `PISA_SEARCH_SNAPSHOTS` is false).
   the servers, and check `/health`. If you only emptied the model,
   descriptions already written stay in the database and keep being searched;
   with `PISA_SEARCH_SNAPSHOTS` false, snapshots aren't searched at all.
+
+## What query description sends to a model
+
+When `PISA_SEARCH_QUERY_DESCRIBE_MODEL` is set, every server sends the queries
+it describes to that model, so query text, which may come from unpublished
+work, leaves your deployment. With it unset, no query goes to a model.
+
+- **Who receives it.** A model name starting with `claude-` goes to Anthropic
+  (`ANTHROPIC_API_KEY`, or `ANTHROPIC_BASE_URL`); any other name goes to
+  OpenAI (`OPENAI_API_KEY`, or `OPENAI_BASE_URL`). The provider's own
+  retention terms apply.
+- **Which queries.** Only those [described](#describing-formal-queries):
+  written in LaTeX or Lean, with no `description`. Goals, names, plain words
+  and queries that bring their own `description` are never sent.
+- **Per query**, one request with the text its dense lane embeds (its
+  `latex`, `pattern` or `text`, as given), a line naming the format (LaTeX or
+  Lean notation), and the fixed instructions of
+  `crates/pisa-search/src/query_describer.rs`. A text asked about again
+  within a server's memory of the last 1,024 isn't sent again.
+- **Not sent.** The query's filters (libraries, kinds, snapshots), its
+  version, and who sent it. Neither queries nor descriptions are logged or
+  stored.
+- **Another provider.** The embedder (`PISA_SEARCH_EMBEDDER`) receives every
+  query's text, described or not; it is a separate setting.
+- **Turning it off.** Leave `PISA_SEARCH_QUERY_DESCRIBE_MODEL` empty (the
+  chart's `search.queryDescribeModel`) and restart the servers.
 
 ## Imports
 

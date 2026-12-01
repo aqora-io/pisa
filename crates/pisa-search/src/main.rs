@@ -12,6 +12,7 @@ use pisa_search::informal_store::{Store, description_hash};
 use pisa_search::informalize;
 use pisa_search::llm::Llm;
 use pisa_search::qdrant::Qdrant;
+use pisa_search::query_describer::QueryDescriber;
 use pisa_search::symbols::{self, Symbols};
 use tracing_subscriber::EnvFilter;
 
@@ -280,6 +281,12 @@ struct EvalArgs {
     /// How a written description is used; repeat for several.
     #[arg(long, value_enum, requires = "describe")]
     describe_mode: Vec<pisa_search::eval::Describe>,
+    /// Also run each configuration with the dense lane as `+described`: its
+    /// formal queries described by this Claude or OpenAI model, as a
+    /// server's `--query-describe-model` would (needs its key; about
+    /// $0.0001 a query).
+    #[arg(long)]
+    query_describe_model: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -792,12 +799,23 @@ async fn eval(
         per_query,
         describe,
         describe_mode,
+        query_describe_model,
     }: EvalArgs,
 ) -> anyhow::Result<()> {
     let mut engine = open_engine(&qdrant, &version, embedder).await?;
     engine.cache = std::sync::Arc::new(std::sync::Mutex::new(lru::LruCache::unbounded()));
     engine.embed_wait = engine::EMBED_TIMEOUT + std::time::Duration::from_secs(1);
     engine.max_limit = limit;
+    if let Some(model) = &query_describe_model {
+        // Every query described, the same in every configuration, a few at
+        // a time.
+        let mut d = QueryDescriber::new(Llm::for_model(model)?, model).with_max_running(4);
+        d.queue = true;
+        d.timeout = std::time::Duration::from_secs(300);
+        d.wait = d.timeout + std::time::Duration::from_secs(1);
+        d.cache = std::sync::Arc::new(std::sync::Mutex::new(lru::LruCache::unbounded()));
+        engine.query_describer = Some(d);
+    }
     let descriptions: Option<std::collections::HashMap<String, String>> = match &describe {
         Some(path) => Some(serde_json::from_slice(&std::fs::read(path)?)?),
         None => None,
@@ -822,13 +840,19 @@ async fn eval(
         "name MathlibQR with --data or a set with --set"
     );
     let labels = engine::weight_labels(weights.len());
+    let served = (query_describe_model.is_some()).then_some(pisa_search::eval::Describe::Served);
     let modes: Vec<Option<pisa_search::eval::Describe>> = std::iter::once(None)
         .chain(describe_mode.into_iter().map(Some))
+        .chain(served.map(Some))
         .collect();
     let mut configs = Vec::new();
     for (w, suffix) in weights.iter().zip(&labels) {
         for (label, lanes) in engine::lane_configs(fused_only) {
             for mode in &modes {
+                // Only the dense lane embeds a description.
+                if *mode == Some(pisa_search::eval::Describe::Served) && !lanes.dense {
+                    continue;
+                }
                 let how = mode.map_or("", |m| m.suffix());
                 configs.push((format!("{label}{suffix}{how}"), lanes, w.clone(), *mode));
             }

@@ -110,6 +110,11 @@ services:
       # searched by name, signature and docstring. What is sent, and to whom:
       # docs/search.md, "What snapshot search sends to a model".
       PISA_SEARCH_DESCRIBE_MODEL: ${PISA_SEARCH_DESCRIBE_MODEL:-}
+      # Set a query describe model (e.g. claude-haiku-5-5) to describe queries
+      # written in LaTeX or Lean in plain English before they are embedded;
+      # those queries then go to its provider. docs/search.md, "What query
+      # description sends to a model".
+      PISA_SEARCH_QUERY_DESCRIBE_MODEL: ${PISA_SEARCH_QUERY_DESCRIBE_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       RUST_LOG: info

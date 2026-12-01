@@ -28,6 +28,7 @@ use crate::index::{BundleManifest, StoredDecl};
 use crate::informal_store::description_hash;
 use crate::points::{PointPayload, collection, entries_collection};
 use crate::qdrant::{Qdrant, ScoredPoint, any, is};
+use crate::query_describer::{QueryDescriber, describe_format, prompt, with_description};
 use crate::symbols::Symbols;
 use crate::text::{latex_to_unicode, lean_identifiers, levenshtein, tokens};
 
@@ -179,6 +180,8 @@ pub struct Engine {
     /// The most hits a query gets ([`MAX_LIMIT`]); evaluation may ask for
     /// all the fusion's candidates.
     pub max_limit: usize,
+    /// Describes formal queries for the dense lane, if a model is set.
+    pub query_describer: Option<QueryDescriber>,
     /// A permit for each query embedding request running.
     running: Arc<Semaphore>,
 }
@@ -315,6 +318,7 @@ impl Engine {
             cache: Arc::new(Mutex::new(LruCache::new(QUERY_VECTORS))),
             embed_wait: EMBED_WAIT,
             max_limit: MAX_LIMIT,
+            query_describer: None,
             running: Arc::new(Semaphore::new(MAX_EMBEDDINGS)),
         })
     }
@@ -403,11 +407,22 @@ impl Engine {
                 p.dense_text = text.clone();
             }
         }
-        let known = self.known_names(&parsed).await?;
+        let (known, described) = tokio::join!(
+            self.known_names(&parsed),
+            self.describe(queries, &parsed, dense, lanes)
+        );
+        let known = known?;
         for p in &mut parsed {
             p.resolve(&known);
         }
         let mut results: Vec<QueryResult> = vec![QueryResult::default(); queries.len()];
+        for (i, d) in described.into_iter().enumerate() {
+            match d {
+                Some(Ok(d)) => parsed[i].dense_text = with_description(&d, &parsed[i].dense_text),
+                Some(Err(why)) => results[i].warnings.push(why),
+                None => {}
+            }
+        }
         let vectors = self.embed(queries, &parsed, lanes).await;
         let modules = self.scopes(queries).await?;
         let mut searches = Vec::new();
@@ -507,6 +522,33 @@ impl Engine {
             }
         }
         Ok(results)
+    }
+
+    /// The description of each formal query, or why it has none, from the
+    /// query describer, if there is one and the dense lane will embed it;
+    /// `None` for queries that aren't described.
+    async fn describe(
+        &self,
+        queries: &[Query],
+        parsed: &[Parsed],
+        dense: &[Option<String>],
+        lanes: Lanes,
+    ) -> Vec<Option<Result<String, String>>> {
+        let Some(describer) =
+            (self.query_describer.as_ref()).filter(|_| lanes.dense && self.embedder.is_some())
+        else {
+            return vec![None; queries.len()];
+        };
+        let prompts: Vec<Option<String>> = (queries.iter().enumerate())
+            .map(|(i, q)| {
+                let overridden = dense.get(i).is_some_and(Option::is_some);
+                if q.limit == 0 || overridden {
+                    return None;
+                }
+                describe_format(q).map(|format| prompt(format, &parsed[i].dense_text))
+            })
+            .collect();
+        describer.describe(&prompts).await
     }
 
     /// The readers' flags on each of `keys`' descriptions, in one request;

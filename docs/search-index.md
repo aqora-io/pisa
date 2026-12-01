@@ -157,6 +157,7 @@ variable ([Configuration](configuration.md) lists every setting):
 | `PISA_SEARCH_SNAPSHOT_VERSION` | `--snapshot-version` | `--version` | The worker version whose snapshots to search |
 | `PISA_SEARCH_DESCRIBE_MODEL` | `--describe-model` | none | The Claude or OpenAI model that describes snapshot declarations (see [what it sends](search.md#what-snapshot-search-sends-to-a-model)) |
 | `PISA_SEARCH_DESCRIBE_CONCURRENCY` | `--describe-concurrency` | 8 | Model and embedding requests in flight for snapshots |
+| `PISA_SEARCH_QUERY_DESCRIBE_MODEL` | `--query-describe-model` | none | The Claude or OpenAI model that describes LaTeX and Lean queries before they are embedded (see [Describing formal queries](search.md#describing-formal-queries)) |
 
 ## Building an index
 

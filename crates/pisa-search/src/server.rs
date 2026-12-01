@@ -28,6 +28,7 @@ use crate::engine::{Engine, SearchError};
 use crate::informal_store::description_hash;
 use crate::llm::Llm;
 use crate::qdrant::Qdrant;
+use crate::query_describer::QueryDescriber;
 use crate::symbols::{self, Symbols};
 use crate::{indexer, informalize};
 
@@ -79,6 +80,12 @@ pub struct SearchArgs {
     /// LLM and embedding requests in flight for snapshots.
     #[arg(long, env = "PISA_SEARCH_DESCRIBE_CONCURRENCY", default_value_t = 8)]
     pub describe_concurrency: usize,
+    /// Claude or OpenAI model that describes queries written in LaTeX or
+    /// Lean in plain English before the dense lane embeds them (needs
+    /// ANTHROPIC_API_KEY or OPENAI_API_KEY, and `--embedder`); without one
+    /// they are embedded as written.
+    #[arg(long, env = "PISA_SEARCH_QUERY_DESCRIBE_MODEL")]
+    pub query_describe_model: Option<String>,
 }
 
 /// Where snapshots to search come from, and how to describe them.
@@ -148,6 +155,15 @@ impl Search {
             .snapshots
             .then(|| llm.as_ref().map(|(_, config)| config.model.clone()))
             .flatten();
+        let query_describer = match some(args.query_describe_model) {
+            Some(model) => {
+                if embedder.is_none() {
+                    tracing::warn!("--query-describe-model does nothing without --embedder");
+                }
+                Some(QueryDescriber::new(Llm::for_model(&model)?, &model))
+            }
+            None => None,
+        };
         let flags = DescriptionFlags::new(db.clone());
         let snapshots = args.snapshots.then(|| Snapshots {
             version: some(args.snapshot_version).unwrap_or_else(|| env_id.clone()),
@@ -163,7 +179,7 @@ impl Search {
             describe_model,
             waiting: Mutex::new("opening the engine".into()),
         });
-        tokio::spawn(search.clone().open(symbols, embedder, snapshots, flags));
+        tokio::spawn((search.clone()).open(symbols, embedder, snapshots, flags, query_describer));
         Ok(Some(search))
     }
 
@@ -193,6 +209,7 @@ impl Search {
         embedder: Option<Embedder>,
         snapshots: Option<Snapshots>,
         flags: DescriptionFlags,
+        query_describer: Option<QueryDescriber>,
     ) {
         let mut backoff = Duration::from_secs(1);
         let mut engine = loop {
@@ -219,6 +236,7 @@ impl Search {
         };
         engine.snapshots = snapshots.as_ref().map(|s| s.version.clone());
         engine.description_flags = Some(flags);
+        engine.query_describer = query_describer;
         let engine = Arc::new(engine);
         if let Some(s) = snapshots {
             tracing::info!(version = %s.version, "searching snapshots");
@@ -242,6 +260,7 @@ impl Search {
             env_id = engine.env_id(),
             decls = engine.manifest.decls,
             snapshots = engine.snapshots.is_some(),
+            query_describe_model = engine.query_describer.as_ref().map(|d| d.model()),
             "searching"
         );
         let _ = self.engine.set(engine);

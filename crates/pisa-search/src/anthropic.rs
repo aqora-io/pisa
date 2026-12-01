@@ -42,8 +42,7 @@ impl Response {
 
 impl Client {
     pub fn from_env() -> anyhow::Result<Client> {
-        let key = std::env::var("ANTHROPIC_API_KEY")
-            .map_err(|_| anyhow::anyhow!("ANTHROPIC_API_KEY is not set"))?;
+        let key = llm::key("ANTHROPIC_API_KEY", std::env::var("ANTHROPIC_API_KEY").ok())?;
         let base_url =
             std::env::var("ANTHROPIC_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.into());
         Ok(Client::new(&base_url, key))

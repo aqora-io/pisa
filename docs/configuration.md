@@ -106,6 +106,7 @@ these only with `search.enabled`.
 | `PISA_SEARCH_SNAPSHOT_VERSION` | `--snapshot-version` | `PISA_SEARCH_VERSION`'s | The worker version whose snapshots to search. | – | – |
 | `PISA_SEARCH_DESCRIBE_MODEL` | `--describe-model` | none | A Claude or OpenAI model that describes every snapshot declaration, so snapshot code goes to its provider (see [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model)). Without one, snapshot declarations are searched by name, signature and docstring. | empty (shell) | `search.describeModel` (empty), while `search.snapshots` |
 | `PISA_SEARCH_DESCRIBE_CONCURRENCY` | `--describe-concurrency` | `8` | Model and embedding requests in flight for snapshots. | – | `search.describeConcurrency` (8), while `search.snapshots` |
+| `PISA_SEARCH_QUERY_DESCRIBE_MODEL` | `--query-describe-model` | none | A Claude or OpenAI model that describes queries written in LaTeX or Lean in plain English before the dense lane embeds them, so those queries go to its provider (see [Describing formal queries](search.md#describing-formal-queries)). Needs `PISA_SEARCH_EMBEDDER`. Without one, they are embedded as written. | empty (shell) | `search.queryDescribeModel` (empty) |
 | `PISA_SEARCH_SYMBOLS` | `--symbols` | the built-in `search/symbols.toml` | The symbol dictionary. | – | – |
 
 ## pisa-search

@@ -30,6 +30,7 @@ use pisa_search::indexer::{Describe, Described, Indexer};
 use pisa_search::informalize::Config;
 use pisa_search::llm::Llm;
 use pisa_search::qdrant::Qdrant;
+use pisa_search::query_describer::{NOT_DESCRIBED, QueryDescriber};
 use pisa_search::symbols::{self, Symbols};
 use pisa_search::{index, load, points};
 use serde_json::{Value, json};
@@ -71,17 +72,41 @@ struct Mocks {
     embedded: Mutex<Vec<Vec<String>>>,
     /// Embedding requests answered, failed ones too.
     embed_answered: AtomicUsize,
+    /// Queries asked to be described, and answered.
+    query_calls: AtomicUsize,
+    query_answered: AtomicUsize,
+    query_delay_ms: AtomicU64,
+    /// How many of the coming query descriptions fail.
+    query_failures: AtomicUsize,
 }
 
-async fn messages(State(mocks): State<Arc<Mocks>>, Json(body): Json<Value>) -> Json<Value> {
+/// What the mock model says every formal query means.
+const DESCRIBED: &str = "Twice a natural number is that number added to itself.";
+
+async fn messages(
+    State(mocks): State<Arc<Mocks>>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
     let prompt = body["messages"][0]["content"].as_str().unwrap_or_default();
     let name = prompt
         .lines()
         .find_map(|l| l.strip_prefix("name: "))
         .unwrap_or_default();
-    let judging =
-        (body["output_config"]["format"]["schema"]["properties"].get("missing")).is_some();
-    let out = if judging {
+    let properties = &body["output_config"]["format"]["schema"]["properties"];
+    let judging = properties.get("missing").is_some();
+    let out = if properties.get("description").is_some() {
+        mocks.query_calls.fetch_add(1, Ordering::SeqCst);
+        let delay = mocks.query_delay_ms.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        mocks.query_answered.fetch_add(1, Ordering::SeqCst);
+        let fail = (mocks.query_failures)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if fail {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        json!({"description": DESCRIBED})
+    } else if judging {
         mocks.judge_calls.fetch_add(1, Ordering::SeqCst);
         json!({"missing": []})
     } else {
@@ -94,12 +119,12 @@ async fn messages(State(mocks): State<Arc<Mocks>>, Json(body): Json<Value>) -> J
         "synthetic_queries": [],
         })
     };
-    Json(json!({
+    Ok(Json(json!({
         "model": body["model"],
         "stop_reason": "end_turn",
         "content": [{"type": "text", "text": out.to_string()}],
         "usage": {"input_tokens": 10, "output_tokens": 10},
-    }))
+    })))
 }
 
 async fn tei(
@@ -253,6 +278,26 @@ impl Setup {
             .unwrap();
         e.snapshots = Some(self.version.clone());
         e
+    }
+
+    /// [`Setup::open`], describing formal queries with the mock model.
+    async fn describing(&self) -> Engine {
+        let mut e = self.open().await;
+        let llm = Llm::Anthropic(Client::new(&self.url, "key".into()));
+        e.query_describer = Some(QueryDescriber::new(llm, "claude-haiku-5-5"));
+        e
+    }
+
+    /// The text of the last query embedded, without the instruction.
+    fn last_embedded(&self) -> String {
+        let embedded = self.mocks.embedded.lock().unwrap();
+        let last = embedded
+            .last()
+            .and_then(|b| b.last())
+            .expect("something embedded");
+        last.strip_prefix(dense::QUERY_INSTRUCTION)
+            .expect("a query")
+            .to_string()
     }
 
     /// Waits until the embedder has answered `n` requests.
@@ -805,6 +850,104 @@ async fn a_query_is_embedded_once() {
     search(&e, Query { limit: 3, ..q }).await;
     assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), before + 1);
     s.done(e).await;
+}
+
+fn doubling_in_latex() -> Query {
+    Query {
+        latex: Some("2n = n + n".into()),
+        ..Default::default()
+    }
+}
+
+/// A formal query's dense lane embeds the model's description of it, then
+/// the query; its result says nothing went wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_formal_query_is_described_before_it_is_embedded() {
+    let Some(s) = setup().await else { return };
+    let e = s.describing().await;
+    let r = result(&e, &doubling_in_latex()).await;
+    assert!(complete(&r), "{r:?}");
+    assert_eq!(s.last_embedded(), format!("{DESCRIBED}\n2n = n + n"));
+    assert_eq!(s.mocks.query_calls.load(Ordering::SeqCst), 1);
+    // Asked again, it is described from memory.
+    result(&e, &doubling_in_latex()).await;
+    assert_eq!(s.mocks.query_calls.load(Ordering::SeqCst), 1);
+    s.done(e).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_description_is_used_by_the_next_search() {
+    let Some(s) = setup().await else { return };
+    s.mocks.query_delay_ms.store(1000, Ordering::SeqCst);
+    let mut e = s.describing().await;
+    e.query_describer.as_mut().unwrap().wait = Duration::from_millis(300);
+    let r = result(&e, &doubling_in_latex()).await;
+    assert!(r.warnings[0].starts_with(NOT_DESCRIBED), "{r:?}");
+    assert!(!r.dense_pending && !r.hits.is_empty(), "{r:?}");
+    assert_eq!(s.last_embedded(), "2n = n + n");
+
+    until_true(async || s.mocks.query_answered.load(Ordering::SeqCst) == 1).await;
+    let r = result(&e, &doubling_in_latex()).await;
+    assert!(complete(&r), "{r:?}");
+    assert_eq!(s.last_embedded(), format!("{DESCRIBED}\n2n = n + n"));
+    assert_eq!(s.mocks.query_calls.load(Ordering::SeqCst), 1);
+    s.done(e).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_description_still_finds_hits() {
+    let Some(s) = setup().await else { return };
+    s.mocks.query_failures.store(1, Ordering::SeqCst);
+    let e = s.describing().await;
+    let r = result(&e, &doubling_in_latex()).await;
+    assert!(r.warnings[0].starts_with(NOT_DESCRIBED), "{r:?}");
+    assert!(has(&r.hits, "Nat.add_comm") || !r.hits.is_empty(), "{r:?}");
+    assert_eq!(s.last_embedded(), "2n = n + n");
+    s.done(e).await;
+}
+
+/// Plain words, names, goals and queries that bring a description aren't
+/// sent to the model; neither is anything when no model is set.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_formal_queries_are_described() {
+    let Some(s) = setup().await else { return };
+    let e = s.describing().await;
+    let queries = [
+        about_doubling(SnapshotScope::None),
+        Query {
+            text: Some("adding a number to itself".into()),
+            ..Default::default()
+        },
+        Query {
+            text: Some("Nat.add_comm".into()),
+            ..Default::default()
+        },
+        Query {
+            goal: Some("n : ℕ\n⊢ 2 * n = n + n".into()),
+            ..Default::default()
+        },
+        Query {
+            description: Some("doubling a number".into()),
+            ..doubling_in_latex()
+        },
+    ];
+    for q in &queries {
+        let r = result(&e, q).await;
+        assert!(r.warnings.is_empty(), "{r:?}");
+    }
+    assert_eq!(s.mocks.query_calls.load(Ordering::SeqCst), 0);
+    // Without the dense lane there is nothing to describe for.
+    let only_lexical = Lanes {
+        dense: false,
+        ..Lanes::ALL
+    };
+    e.search_batch(&[doubling_in_latex()], only_lexical)
+        .await
+        .unwrap();
+    let plain = s.open().await;
+    result(&plain, &doubling_in_latex()).await;
+    assert_eq!(s.mocks.query_calls.load(Ordering::SeqCst), 0);
+    s.done((e, plain)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

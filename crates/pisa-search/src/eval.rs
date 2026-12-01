@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::engine::Lanes;
 use crate::engine::{Engine, Weights, parse};
+use crate::query_describer::{NOT_DESCRIBED, with_description};
 
 pub const MATHLIB_QR_URL: &str = "https://raw.githubusercontent.com/frenzymath/LeanSearch-v2/94f4888cbaf9f4322535755f86cbac690ec18080/benchmark/MathlibQR.json";
 
@@ -256,6 +257,10 @@ pub enum Describe {
     DenseAndQuery,
     /// The description is sent as the query's `description` field.
     Field,
+    /// The engine's query describer writes the description, as a server's
+    /// would.
+    #[value(skip)]
+    Served,
 }
 
 impl Describe {
@@ -265,6 +270,7 @@ impl Describe {
             Describe::Dense => "+desc",
             Describe::DenseAndQuery => "+desc+orig",
             Describe::Field => "+desc-field",
+            Describe::Served => "+described",
         }
     }
 }
@@ -276,8 +282,9 @@ pub fn described(query: &Query, description: &str, how: Describe) -> (Query, Opt
         Describe::Dense => (query.clone(), Some(description.to_string())),
         Describe::DenseAndQuery => (
             query.clone(),
-            Some(format!("{description}\n{}", parse(query).dense_text)),
+            Some(with_description(description, &parse(query).dense_text)),
         ),
+        Describe::Served => (query.clone(), None),
         Describe::Field => (
             Query {
                 description: Some(description.to_string()),
@@ -345,6 +352,9 @@ pub struct Report {
     pub rows: BTreeMap<(String, String), Metrics>,
     /// Each scored item's record under each configuration.
     pub records: Vec<Record>,
+    /// Searches under `+described` whose query the describer didn't
+    /// describe, though it should have.
+    pub not_described: usize,
 }
 
 /// A way to run a set: its label, lanes and weights, and how each query's
@@ -399,8 +409,13 @@ pub async fn run(
     }
     let mut rows: BTreeMap<(String, String), Metrics> = BTreeMap::new();
     let mut records = Vec::new();
+    let mut not_described = 0;
+    // The engine's describer serves `+described` configurations only.
+    let describer = engine.query_describer.take();
     for (label, lanes, weights, describe) in configs {
         engine.weights = weights.clone();
+        let served = *describe == Some(Describe::Served);
+        engine.query_describer = describer.clone().filter(|_| served);
         for chunk in scored.chunks(BATCH) {
             let (queries, dense): (Vec<Query>, Vec<Option<String>>) = chunk
                 .iter()
@@ -411,6 +426,7 @@ pub async fn run(
                     };
                     let written = descriptions.and_then(|d| d.get(&item.id));
                     match (describe, written) {
+                        (Some(Describe::Served), _) => (query, None),
                         (Some(how), Some(text)) => described(&query, text, *how),
                         _ => (query, None),
                     }
@@ -418,6 +434,9 @@ pub async fn run(
                 .unzip();
             let results = engine.search_batch_with(&queries, *lanes, &dense).await?;
             for ((item, answers), r) in chunk.iter().zip(results) {
+                if served && r.warnings.iter().any(|w| w.starts_with(NOT_DESCRIBED)) {
+                    not_described += 1;
+                }
                 let rec = record(&set.name, label, item, answers, &r.hits);
                 for key in [item.style.as_str(), "all"] {
                     rows.entry((label.clone(), key.to_string()))
@@ -428,6 +447,7 @@ pub async fn run(
             }
         }
     }
+    engine.query_describer = describer;
     let rows = rows.into_iter().map(|(k, m)| (k, m.finish())).collect();
     Ok(Report {
         set: set.name.clone(),
@@ -437,6 +457,7 @@ pub async fn run(
         missing,
         rows,
         records,
+        not_described,
     })
 }
 
@@ -476,6 +497,12 @@ impl Report {
             out.push_str(&format!(
                 " Answers missing from this index: {}.",
                 listed(&self.missing)
+            ));
+        }
+        if self.not_described > 0 {
+            out.push_str(&format!(
+                " {} searches under `+described` went undescribed.",
+                self.not_described
             ));
         }
         out.push_str(
@@ -718,6 +745,19 @@ mod tests {
         assert_eq!(sent.description.as_deref(), Some(d));
         assert_eq!(sent.latex, q.latex);
         assert_eq!(dense, None);
+    }
+
+    /// The engine's query describer, not the set, describes a query under
+    /// `+described`: it is sent as it is.
+    #[test]
+    fn a_served_description_leaves_the_query_to_the_engine() {
+        let q = Query {
+            latex: Some("a^2 + b^2 = c^2".into()),
+            ..Default::default()
+        };
+        let (sent, dense) = described(&q, "unused", Describe::Served);
+        assert_eq!((sent.latex, sent.description, dense), (q.latex, None, None));
+        assert_eq!(Describe::Served.suffix(), "+described");
     }
 
     /// A query's record ranks its answers past excluded hits and keeps the
