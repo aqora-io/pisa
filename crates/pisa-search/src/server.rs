@@ -108,6 +108,8 @@ pub struct Search {
     q: Qdrant,
     /// The model snapshot declarations are sent to, if any.
     describe_model: Option<String>,
+    /// The model formal queries are sent to, if any.
+    query_describe_model: Option<String>,
     /// Why the engine isn't open yet.
     waiting: Mutex<String>,
 }
@@ -155,15 +157,16 @@ impl Search {
             .snapshots
             .then(|| llm.as_ref().map(|(_, config)| config.model.clone()))
             .flatten();
-        let query_describer = match some(args.query_describe_model) {
-            Some(model) => {
-                if embedder.is_none() {
-                    tracing::warn!("--query-describe-model does nothing without --embedder");
-                }
-                Some(QueryDescriber::new(Llm::for_model(&model)?, &model))
+        // Without a dense lane there is nothing to describe queries for.
+        let query_describer = match (some(args.query_describe_model), &embedder) {
+            (Some(model), Some(_)) => Some(QueryDescriber::new(Llm::for_model(&model)?, &model)),
+            (Some(_), None) => {
+                tracing::warn!("--query-describe-model does nothing without --embedder");
+                None
             }
-            None => None,
+            (None, _) => None,
         };
+        let query_describe_model = query_describer.as_ref().map(|d| d.model().to_string());
         let flags = DescriptionFlags::new(db.clone());
         let snapshots = args.snapshots.then(|| Snapshots {
             version: some(args.snapshot_version).unwrap_or_else(|| env_id.clone()),
@@ -177,6 +180,7 @@ impl Search {
             versions,
             q,
             describe_model,
+            query_describe_model,
             waiting: Mutex::new("opening the engine".into()),
         });
         tokio::spawn((search.clone()).open(symbols, embedder, snapshots, flags, query_describer));
@@ -194,6 +198,7 @@ impl Search {
             env_id: engine.env_id().to_string(),
             versions,
             q: engine.q.clone(),
+            query_describe_model: (engine.query_describer.as_ref()).map(|d| d.model().to_string()),
             engine: OnceLock::from(engine),
             describe_model,
             waiting: Mutex::new(String::new()),
@@ -290,6 +295,7 @@ impl Search {
             qdrant,
             leader: engine.is_some_and(|e| e.leader.load(std::sync::atomic::Ordering::Acquire)),
             describe_model: self.describe_model.clone(),
+            query_describe_model: self.query_describe_model.clone(),
             error: engine
                 .is_none()
                 .then(|| self.waiting.lock().unwrap().clone()),

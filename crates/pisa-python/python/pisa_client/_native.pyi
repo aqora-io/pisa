@@ -705,6 +705,7 @@ class SearchHealth(TypedDict):
     qdrant: bool
     leader: bool
     describe_model: str | None
+    query_describe_model: str | None
     error: NotRequired[str]
 
 # `ok`, `unreachable`, or `unknown` if nobody has said.
@@ -1348,7 +1349,8 @@ class Client:
         description, LaTeX, a Lean pattern, a goal state or a (partial) name.
         `consts` names constants exactly, e.g. those of a goal's target: a
         goal's target and a pattern are also matched against theorems'
-        conclusions.
+        conclusions. A formula in `latex`, `pattern` or `text` finds more with
+        a `description` saying in words what it states.
         `format="text"` returns the hits rendered for a model's context, in
         `text`, and no `hits`.
         `snapshots` also searches snapshot modules: "all", or {"labels":
@@ -1914,7 +1916,8 @@ class AsyncClient:
         description, LaTeX, a Lean pattern, a goal state or a (partial) name.
         `consts` names constants exactly, e.g. those of a goal's target: a
         goal's target and a pattern are also matched against theorems'
-        conclusions.
+        conclusions. A formula in `latex`, `pattern` or `text` finds more with
+        a `description` saying in words what it states.
         `format="text"` returns the hits rendered for a model's context, in
         `text`, and no `hits`.
         `snapshots` also searches snapshot modules: "all", or {"labels":

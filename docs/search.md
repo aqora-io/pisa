@@ -168,7 +168,7 @@ different lanes, and more fields mean better fusion.
 | Field | Meaning |
 | --- | --- |
 | `text` | Free text, classified as natural language, LaTeX, Lean or a name |
-| `description` | A description in words |
+| `description` | A description in words; with a formula in `latex`, `pattern` or `text`, one saying what it states finds more (see [Describing formal queries](#describing-formal-queries)) |
 | `latex` | The statement in LaTeX, e.g. `S(\rho_{AB}) \le S(\rho_A) + S(\rho_B)` |
 | `pattern` | A Lean expression or pattern, e.g. `Matrix.trace ?A = 1` |
 | `goal` | A pretty-printed goal state: hypotheses and `⊢ target` |
@@ -440,6 +440,8 @@ no snapshot code is sent to one (also when `PISA_SEARCH_SNAPSHOTS` is false).
 When `PISA_SEARCH_QUERY_DESCRIBE_MODEL` is set, every server sends the queries
 it describes to that model, so query text, which may come from unpublished
 work, leaves your deployment. With it unset, no query goes to a model.
+`GET /health` says which: `search.query_describe_model` is the model, or
+`null` if no query is sent to one (also without an embedder).
 
 - **Who receives it.** A model name starting with `claude-` goes to Anthropic
   (`ANTHROPIC_API_KEY`, or `ANTHROPIC_BASE_URL`); any other name goes to
@@ -459,7 +461,8 @@ work, leaves your deployment. With it unset, no query goes to a model.
 - **Another provider.** The embedder (`PISA_SEARCH_EMBEDDER`) receives every
   query's text, described or not; it is a separate setting.
 - **Turning it off.** Leave `PISA_SEARCH_QUERY_DESCRIBE_MODEL` empty (the
-  chart's `search.queryDescribeModel`) and restart the servers.
+  chart's `search.queryDescribeModel`), restart the servers, and check
+  `/health`.
 
 ## Imports
 

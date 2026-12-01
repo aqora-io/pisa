@@ -10,10 +10,13 @@ use pisa_db::db::Db;
 use pisa_db::description_flags::DescriptionFlags;
 use pisa_protocol::search::{Format, Informal, Query, SnapshotScope};
 use pisa_protocol::version::Versions;
+use pisa_search::anthropic::Client;
 use pisa_search::corpus::{self, Corpus, Decl, Manifest};
 use pisa_search::dense::{self, Embedder};
 use pisa_search::engine::{Engine, Lanes, Slot};
+use pisa_search::llm::Llm;
 use pisa_search::qdrant::Qdrant;
+use pisa_search::query_describer::QueryDescriber;
 use pisa_search::symbols::{self, Symbols};
 use pisa_search::{index, load, points};
 
@@ -796,6 +799,30 @@ async fn health_says_which_model_snapshot_code_is_sent_to() {
         health(Some("claude-haiku-5-5")).await["describe_model"],
         "claude-haiku-5-5"
     );
+    t.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_says_which_model_queries_are_sent_to() {
+    let Some(t) = engine().await else { return };
+    let health = async |model: Option<&str>| {
+        let symbols = Symbols::parse(symbols::DEFAULT).unwrap();
+        let mut engine = Engine::open(t.q.clone(), &t.env_id, symbols, None)
+            .await
+            .unwrap();
+        engine.query_describer = model.map(|m| {
+            let llm = Llm::Anthropic(Client::new("http://127.0.0.1:9", "key".into()));
+            QueryDescriber::new(llm, m)
+        });
+        let search =
+            pisa_search::server::Search::ready(Arc::new(engine), Versions::default(), None);
+        serde_json::to_value(search.health().await.1).unwrap()
+    };
+    let none = health(None).await;
+    assert_eq!(none["query_describe_model"], serde_json::Value::Null);
+    assert_eq!(none["describe_model"], serde_json::Value::Null);
+    let haiku = health(Some("claude-haiku-5-5")).await;
+    assert_eq!(haiku["query_describe_model"], "claude-haiku-5-5");
     t.done().await;
 }
 

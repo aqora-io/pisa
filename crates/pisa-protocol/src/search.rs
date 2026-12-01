@@ -33,13 +33,18 @@ pub struct SearchRequest {
 }
 
 /// One search. Fill as many fields as you can: each feeds different lanes,
-/// and more fields mean better fusion.
+/// and more fields mean better fusion. A formula in `latex`, `pattern` or
+/// `text` finds more with a plain-English `description` of it alongside.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Query {
     /// Free text from a person; classified as natural language, LaTeX, Lean or a name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// A natural-language description.
+    /// A natural-language description. Sent with a formula, a sentence
+    /// saying what it states in words (e.g. "the entropy of a joint state is
+    /// at most the sum of its marginals' entropies") finds more than the
+    /// formula alone; without one, a server with a query describe model
+    /// writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The statement in LaTeX, e.g. `S(\rho_{AB}) \le S(\rho_A) + S(\rho_B)`.
@@ -277,6 +282,11 @@ pub struct SearchHealth {
     /// snapshot search sends to a model".
     #[schema(required = true)]
     pub describe_model: Option<String>,
+    /// The model that queries written in LaTeX or Lean are sent to, to be
+    /// described before they are embedded, `null` if none are sent anywhere.
+    /// See docs/search.md, "What query description sends to a model".
+    #[schema(required = true)]
+    pub query_describe_model: Option<String>,
     /// Why the index isn't open yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

@@ -2536,7 +2536,8 @@ export interface components {
         ProofStatus: "proved" | "conditional" | "sorry" | "rejected";
         /**
          * @description One search. Fill as many fields as you can: each feeds different lanes,
-         *     and more fields mean better fusion.
+         *     and more fields mean better fusion. A formula in `latex`, `pattern` or
+         *     `text` finds more with a plain-English `description` of it alongside.
          */
         Query: {
             /**
@@ -2545,7 +2546,13 @@ export interface components {
              *     mention them, and theorems that conclude with them.
              */
             consts?: string[];
-            /** @description A natural-language description. */
+            /**
+             * @description A natural-language description. Sent with a formula, a sentence
+             *     saying what it states in words (e.g. "the entropy of a joint state is
+             *     at most the sum of its marginals' entropies") finds more than the
+             *     formula alone; without one, a server with a query describe model
+             *     writes it.
+             */
             description?: string;
             /** @description How the result carries its hits (default `full`). */
             format?: components["schemas"]["Format"];
@@ -3068,6 +3075,12 @@ export interface components {
             leader: boolean;
             /** @description Qdrant answers. */
             qdrant: boolean;
+            /**
+             * @description The model that queries written in LaTeX or Lean are sent to, to be
+             *     described before they are embedded, `null` if none are sent anywhere.
+             *     See docs/search.md, "What query description sends to a model".
+             */
+            query_describe_model: string | null;
             /** @description The index is open and Qdrant answers, so searches can be served. */
             ready: boolean;
             /** @description The version the index was built from. */
