@@ -85,10 +85,13 @@ fn field(f: &Option<String>) -> Option<&str> {
     f.as_deref().map(str::trim).filter(|t| !t.is_empty())
 }
 
-/// Whether prose is mostly formula: code in backticks, math between dollar
-/// signs, or math symbols among few words.
+/// Whether prose is mostly formula: code in backticks that is an expression
+/// (prose that only names declarations in backticks isn't), math between
+/// dollar signs, or math symbols among few words.
 fn looks_formal(t: &str) -> bool {
-    if t.matches('`').count() >= 2 || t.matches('$').count() >= 2 {
+    let code_is_expression =
+        t.matches('`').count() >= 2 && t.split('`').skip(1).step_by(2).any(is_expression);
+    if code_is_expression || t.matches('$').count() >= 2 {
         return true;
     }
     if !t.chars().any(is_math_symbol) {
@@ -102,6 +105,13 @@ fn looks_formal(t: &str) -> bool {
 fn is_math_symbol(c: char) -> bool {
     matches!(c as u32, 0x2190..=0x21FF | 0x2200..=0x22FF | 0x27C0..=0x27FF | 0x2980..=0x2AFF)
         || "=<>^|×•‖".contains(c)
+}
+
+/// Whether code is more than a name: it has an operator, a symbol, a space
+/// or brackets.
+fn is_expression(code: &str) -> bool {
+    code.chars()
+        .any(|c| !(c.is_alphanumeric() || "._'!?".contains(c)))
 }
 
 fn is_word(w: &str) -> bool {
@@ -119,8 +129,27 @@ pub fn with_description(description: &str, dense_text: &str) -> String {
     format!("{description}\n{dense_text}")
 }
 
+/// Why a query has no description.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Missing {
+    /// What the query's result says, starting with [`NOT_DESCRIBED`].
+    pub warning: String,
+    /// Whether the description is still being written and asking again
+    /// shortly will use it.
+    pub late: bool,
+}
+
+impl Missing {
+    fn new(why: impl std::fmt::Display, late: bool) -> Missing {
+        Missing {
+            warning: format!("{NOT_DESCRIBED}: {why}"),
+            late,
+        }
+    }
+}
+
 /// A description, or why there is none, once the model has answered.
-type Answer = Option<Result<String, String>>;
+type Answer = Option<Result<String, Missing>>;
 
 /// A kept description, or the call that will bring it.
 pub enum Slot {
@@ -189,8 +218,10 @@ impl QueryDescriber {
     pub async fn describe(&self, prompts: &[Option<String>]) -> Vec<Answer> {
         let mut out: Vec<Answer> = vec![None; prompts.len()];
         if (self.paused.lock().unwrap()).is_some_and(|until| Instant::now() < until) {
-            let why =
-                format!("{NOT_DESCRIBED}: describing is paused, the model's API refused the key");
+            let why = Missing::new(
+                "describing is paused, the model's API refused the key",
+                false,
+            );
             for (o, p) in out.iter_mut().zip(prompts) {
                 *o = p.as_ref().map(|_| Err(why.clone()));
             }
@@ -220,10 +251,11 @@ impl QueryDescriber {
                     match self.running.clone().try_acquire_owned() {
                         Ok(permit) => Some(permit),
                         Err(_) => {
-                            out[i] = Some(Err(format!(
-                                "{NOT_DESCRIBED}: {} query descriptions are already running",
+                            let why = format!(
+                                "{} query descriptions are already running",
                                 self.max_running
-                            )));
+                            );
+                            out[i] = Some(Err(Missing::new(why, false)));
                             continue;
                         }
                     }
@@ -238,10 +270,13 @@ impl QueryDescriber {
             let answered = tokio::time::timeout_at(deadline, rx.wait_for(Option::is_some)).await;
             out[i] = Some(match answered {
                 Ok(Ok(answer)) => answer.clone().expect("waited for an answer"),
-                Ok(Err(_)) => Err(format!("{NOT_DESCRIBED}: its description was abandoned")),
-                Err(_) => Err(format!(
-                    "{NOT_DESCRIBED}: the description was still being written after {} s; ask again shortly to include it",
-                    self.wait.as_secs_f64()
+                Ok(Err(_)) => Err(Missing::new("its description was abandoned", false)),
+                Err(_) => Err(Missing::new(
+                    format!(
+                        "the description was still being written after {} s; ask again shortly to include it",
+                        self.wait.as_secs_f64()
+                    ),
+                    true,
                 )),
             });
         }
@@ -296,7 +331,7 @@ impl QueryDescriber {
                 }
             }
         }
-        tx.send_replace(Some(answer.map_err(|e| format!("{NOT_DESCRIBED}: {e}"))));
+        tx.send_replace(Some(answer.map_err(|e| Missing::new(e, false))));
     }
 }
 
@@ -362,7 +397,16 @@ mod tests {
         };
         assert_eq!(describe_format(&pattern), Some("Lean notation"));
 
+        // Code that is an expression, not only a name.
+        assert_eq!(
+            describe_format(&text("`Finset.card` of `Finset.range n` is `n`")),
+            Some("Lean notation")
+        );
+
         for q in [
+            // Prose that only names declarations, as agents write it.
+            text("lemmas relating `Finset.sum` and `Finset.prod`"),
+            text("the `Real.sqrt` of a square"),
             text("the trace of the identity matrix equals the dimension"),
             text("π-system generating a σ-algebra"),
             text("the composition f∘g of two continuous maps is continuous"),

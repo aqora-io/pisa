@@ -883,7 +883,8 @@ async fn a_late_description_is_used_by_the_next_search() {
     e.query_describer.as_mut().unwrap().wait = Duration::from_millis(300);
     let r = result(&e, &doubling_in_latex()).await;
     assert!(r.warnings[0].starts_with(NOT_DESCRIBED), "{r:?}");
-    assert!(!r.dense_pending && !r.hits.is_empty(), "{r:?}");
+    // As for a late embedding: asking again shortly includes it.
+    assert!(r.dense_pending && !r.hits.is_empty(), "{r:?}");
     assert_eq!(s.last_embedded(), "2n = n + n");
 
     until_true(async || s.mocks.query_answered.load(Ordering::SeqCst) == 1).await;
@@ -901,6 +902,7 @@ async fn a_failed_description_still_finds_hits() {
     let e = s.describing().await;
     let r = result(&e, &doubling_in_latex()).await;
     assert!(r.warnings[0].starts_with(NOT_DESCRIBED), "{r:?}");
+    assert!(!r.dense_pending, "{r:?}");
     assert!(has(&r.hits, "Nat.add_comm") || !r.hits.is_empty(), "{r:?}");
     assert_eq!(s.last_embedded(), "2n = n + n");
     s.done(e).await;

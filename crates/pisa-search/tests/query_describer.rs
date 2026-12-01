@@ -120,13 +120,16 @@ async fn a_slow_description_falls_back_and_is_kept_for_the_next_search() {
     let started = Instant::now();
     let out = d.describe(&p).await;
     assert!(started.elapsed() < Duration::from_millis(900));
-    let Some(Err(why)) = &out[0] else {
+    let Some(Err(m)) = &out[0] else {
         panic!("{out:?}")
     };
+    let why = &m.warning;
     assert!(
         why.starts_with(NOT_DESCRIBED) && why.contains("still being written"),
         "{why}"
     );
+    // Asking again shortly gets it, as a late embedding's search says.
+    assert!(m.late);
 
     until(|| mock.answered.load(Ordering::SeqCst) == 1).await;
     assert_eq!(d.describe(&p).await, [Some(Ok("Description 0.".into()))]);
@@ -139,13 +142,15 @@ async fn a_failed_description_is_not_kept() {
     mock.fail_with.store(400, Ordering::SeqCst);
     let p = [latex("a < b")];
     let out = d.describe(&p).await;
-    let Some(Err(why)) = &out[0] else {
+    let Some(Err(m)) = &out[0] else {
         panic!("{out:?}")
     };
+    let why = &m.warning;
     assert!(
         why.starts_with(NOT_DESCRIBED) && why.contains("400"),
         "{why}"
     );
+    assert!(!m.late);
     assert_eq!(d.describe(&p).await, [Some(Ok("Description 1.".into()))]);
     assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
 }
@@ -157,10 +162,10 @@ async fn a_hung_description_is_given_up_and_frees_its_turn() {
     d.timeout = Duration::from_millis(300);
     mock.delay_ms.store(5000, Ordering::SeqCst);
     let out = d.describe(&[latex("a = b")]).await;
-    let Some(Err(why)) = &out[0] else {
+    let Some(Err(m)) = &out[0] else {
         panic!("{out:?}")
     };
-    assert!(why.contains("no answer"), "{why}");
+    assert!(m.warning.contains("no answer") && !m.late, "{m:?}");
 
     mock.delay_ms.store(0, Ordering::SeqCst);
     let out = d.describe(&[latex("b = c")]).await;
@@ -175,7 +180,10 @@ async fn busy_describers_turn_queries_away() {
     mock.delay_ms.store(1000, Ordering::SeqCst);
     let out = d.describe(&[latex("a"), latex("b"), latex("c")]).await;
     let busy: Vec<_> = (out.iter().flatten())
-        .filter(|a| a.as_ref().is_err_and(|e| e.contains("already running")))
+        .filter(|a| {
+            a.as_ref()
+                .is_err_and(|m| m.warning.contains("already running"))
+        })
         .collect();
     assert_eq!(busy.len(), 1, "{out:?}");
     assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
@@ -203,9 +211,9 @@ async fn a_refused_key_pauses_describing() {
     let out = d.describe(&[latex("a")]).await;
     assert!(matches!(&out[0], Some(Err(_))), "{out:?}");
     let out = d.describe(&[latex("b")]).await;
-    let Some(Err(why)) = &out[0] else {
+    let Some(Err(m)) = &out[0] else {
         panic!("{out:?}")
     };
-    assert!(why.contains("paused"), "{why}");
+    assert!(m.warning.contains("paused") && !m.late, "{m:?}");
     assert_eq!(mock.calls.load(Ordering::SeqCst), 1);
 }

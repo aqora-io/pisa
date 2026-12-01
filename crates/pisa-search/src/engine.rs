@@ -28,7 +28,7 @@ use crate::index::{BundleManifest, StoredDecl};
 use crate::informal_store::description_hash;
 use crate::points::{PointPayload, collection, entries_collection};
 use crate::qdrant::{Qdrant, ScoredPoint, any, is};
-use crate::query_describer::{QueryDescriber, describe_format, prompt, with_description};
+use crate::query_describer::{Missing, QueryDescriber, describe_format, prompt, with_description};
 use crate::symbols::Symbols;
 use crate::text::{latex_to_unicode, lean_identifiers, levenshtein, tokens};
 
@@ -419,7 +419,12 @@ impl Engine {
         for (i, d) in described.into_iter().enumerate() {
             match d {
                 Some(Ok(d)) => parsed[i].dense_text = with_description(&d, &parsed[i].dense_text),
-                Some(Err(why)) => results[i].warnings.push(why),
+                Some(Err(missing)) => {
+                    // A description still being written is, for the
+                    // caller, a dense lane that will be better shortly.
+                    results[i].dense_pending |= missing.late;
+                    results[i].warnings.push(missing.warning);
+                }
                 None => {}
             }
         }
@@ -533,7 +538,7 @@ impl Engine {
         parsed: &[Parsed],
         dense: &[Option<String>],
         lanes: Lanes,
-    ) -> Vec<Option<Result<String, String>>> {
+    ) -> Vec<Option<Result<String, Missing>>> {
         let Some(describer) =
             (self.query_describer.as_ref()).filter(|_| lanes.dense && self.embedder.is_some())
         else {

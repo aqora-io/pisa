@@ -243,16 +243,18 @@ embedder), the server writes that description itself:
 
 - **Which queries.** Those with no `description` whose `latex`, `pattern`
   or `text` is LaTeX or Lean: what `text` classification calls LaTeX or Lean,
-  or prose that is mostly formula, such as code in backticks or math between
-  dollar signs. Goals aren't described (for premise search it barely helps),
-  nor are names or plain words.
+  or prose that is mostly formula, such as an expression in backticks or
+  math between dollar signs. Prose that only names declarations in backticks
+  isn't described, and neither are goals (for premise search it barely
+  helps), names or plain words.
 - **What changes.** The model writes a sentence or two, and the dense lane
   embeds the description, then the query; the other lanes read the query as
   written.
 - **Waiting.** A search waits up to 2 s for the description. A later one is
-  kept, so asking again uses it. A failure, or 16 descriptions already being
-  written, leaves the query embedded as written, with a warning. Each server
-  keeps the last 1,024 descriptions.
+  kept and the result has `dense_pending`, as for a late embedding, so asking
+  again shortly uses it. A failure, or 16 descriptions already being written,
+  leaves the query embedded as written, with a warning. Each server keeps the
+  last 1,024 descriptions.
 - **What it gains.** With Claude Haiku 5.5, about a second and $0.0001 a
   query. MathlibQR's LaTeX and Lean-style queries' R@10 rose by 0.126, the
   physics papers' formulas' by 0.100, and no evaluation set lost
@@ -450,10 +452,10 @@ work, leaves your deployment. With it unset, no query goes to a model.
 - **Which queries.** Only those [described](#describing-formal-queries):
   written in LaTeX or Lean, with no `description`. Goals, names, plain words
   and queries that bring their own `description` are never sent.
-- **Per query**, one request with the text its dense lane embeds (its
-  `latex`, `pattern` or `text`, as given), a line naming the format (LaTeX or
-  Lean notation), and the fixed instructions of
-  `crates/pisa-search/src/query_describer.rs`. A text asked about again
+- **Per query**, one request with the text its dense lane embeds: its
+  `latex`, `pattern` and `text` as given (with `|-` read as `⊢`), and its
+  `name` if it has one; a line naming the format (LaTeX or Lean notation);
+  and the fixed instructions of `crates/pisa-search/src/query_describer.rs`. A text asked about again
   within a server's memory of the last 1,024 isn't sent again.
 - **Not sent.** The query's filters (libraries, kinds, snapshots), its
   version, and who sent it. Neither queries nor descriptions are logged or
