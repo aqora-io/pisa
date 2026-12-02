@@ -20,6 +20,16 @@ The first public release.
   - Scopes.
   - Environments with a pool each.
   - Declaration search over Qdrant, snapshots included.
+  - Describing formal queries, optional: with
+    `PISA_SEARCH_QUERY_DESCRIBE_MODEL` (the chart's
+    `search.queryDescribeModel`), a Claude or OpenAI model describes a query
+    written in LaTeX or Lean in plain English before it is embedded, and
+    `/health`'s `search.query_describe_model` names the model. A describe
+    model with an empty key is a startup error, as with an unset one.
+  - `pisa-search eval` writes each query's ranks and hits (`--per-query`),
+    asks for up to the fusion's 100 hits (`--limit`), and evaluates
+    descriptions of queries, written apart (`--describe`) or by a model
+    (`--query-describe-model`).
 - **Packages.**
   - Crates `pisa-protocol` and `pisa-client`.
   - PyPI `pisa-client`.
