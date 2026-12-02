@@ -202,6 +202,36 @@ async fn a_queueing_describer_describes_every_query_in_turn() {
     assert_eq!(mock.calls.load(Ordering::SeqCst), 3);
 }
 
+#[tokio::test]
+async fn a_query_repeated_in_one_batch_is_described_once() {
+    let (d, mock) = describer().await;
+    let p = latex("y^2 \\ge 0");
+    let out = d.describe(&[p.clone(), p.clone(), p]).await;
+    assert!(
+        out.iter().all(|a| a == &Some(Ok("Description 0.".into()))),
+        "{out:?}"
+    );
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 1);
+}
+
+/// Descriptions already written are still used while describing is paused.
+#[tokio::test]
+async fn a_paused_describer_still_uses_what_it_wrote() {
+    let (d, mock) = describer().await;
+    let written = latex("a");
+    let out = d.describe(std::slice::from_ref(&written)).await;
+    assert!(matches!(&out[0], Some(Ok(_))), "{out:?}");
+    mock.fail_with.store(401, Ordering::SeqCst);
+    d.describe(&[latex("b")]).await;
+    let out = d.describe(&[written, latex("c")]).await;
+    assert_eq!(out[0], Some(Ok("Description 0.".into())));
+    assert!(
+        matches!(&out[1], Some(Err(m)) if m.warning.contains("paused")),
+        "{out:?}"
+    );
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+}
+
 /// A key that the API refuses pauses describing, so that every formal query
 /// doesn't wait for a call that can't work.
 #[tokio::test]

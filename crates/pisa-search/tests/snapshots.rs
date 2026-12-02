@@ -903,7 +903,7 @@ async fn a_failed_description_still_finds_hits() {
     let r = result(&e, &doubling_in_latex()).await;
     assert!(r.warnings[0].starts_with(NOT_DESCRIBED), "{r:?}");
     assert!(!r.dense_pending, "{r:?}");
-    assert!(has(&r.hits, "Nat.add_comm") || !r.hits.is_empty(), "{r:?}");
+    assert!(!r.hits.is_empty(), "{r:?}");
     assert_eq!(s.last_embedded(), "2n = n + n");
     s.done(e).await;
 }

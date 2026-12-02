@@ -802,12 +802,42 @@ async fn health_says_which_model_snapshot_code_is_sent_to() {
     t.done().await;
 }
 
+/// A server given a query describe model but no embedder describes no query,
+/// so it sends none anywhere and `/health` says so; it needs no key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_describe_model_without_an_embedder_sends_nothing() {
+    let args = pisa_search::server::SearchArgs {
+        qdrant: Some("http://127.0.0.1:9".into()),
+        version: Some("v".into()),
+        query_describe_model: Some("claude-haiku-5-5".into()),
+        ..Default::default()
+    };
+    let search = pisa_search::server::Search::start(args, Db::memory().await, Versions::default())
+        .await
+        .unwrap()
+        .unwrap();
+    let health = serde_json::to_value(search.health().await.1).unwrap();
+    assert_eq!(health["query_describe_model"], serde_json::Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn health_says_which_model_queries_are_sent_to() {
     let Some(t) = engine().await else { return };
-    let health = async |model: Option<&str>| {
+    // Only an engine with an embedder describes queries; one that nothing
+    // answers at will do. Its blocking client is made and dropped off the
+    // runtime.
+    let health = async |model: Option<&str>, embedder: bool| {
+        let embedder = match embedder {
+            true => Some(
+                tokio::task::spawn_blocking(|| Embedder::parse("http://127.0.0.1:9"))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            ),
+            false => None,
+        };
         let symbols = Symbols::parse(symbols::DEFAULT).unwrap();
-        let mut engine = Engine::open(t.q.clone(), &t.env_id, symbols, None)
+        let mut engine = Engine::open(t.q.clone(), &t.env_id, symbols, embedder)
             .await
             .unwrap();
         engine.query_describer = model.map(|m| {
@@ -816,13 +846,20 @@ async fn health_says_which_model_queries_are_sent_to() {
         });
         let search =
             pisa_search::server::Search::ready(Arc::new(engine), Versions::default(), None);
-        serde_json::to_value(search.health().await.1).unwrap()
+        let health = serde_json::to_value(search.health().await.1).unwrap();
+        tokio::task::spawn_blocking(move || drop(search))
+            .await
+            .unwrap();
+        health
     };
-    let none = health(None).await;
+    let none = health(None, true).await;
     assert_eq!(none["query_describe_model"], serde_json::Value::Null);
     assert_eq!(none["describe_model"], serde_json::Value::Null);
-    let haiku = health(Some("claude-haiku-5-5")).await;
+    let haiku = health(Some("claude-haiku-5-5"), true).await;
     assert_eq!(haiku["query_describe_model"], "claude-haiku-5-5");
+    // Without an embedder no query is described, so none is sent.
+    let unused = health(Some("claude-haiku-5-5"), false).await;
+    assert_eq!(unused["query_describe_model"], serde_json::Value::Null);
     t.done().await;
 }
 

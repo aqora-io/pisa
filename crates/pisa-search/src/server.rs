@@ -198,7 +198,10 @@ impl Search {
             env_id: engine.env_id().to_string(),
             versions,
             q: engine.q.clone(),
-            query_describe_model: (engine.query_describer.as_ref()).map(|d| d.model().to_string()),
+            // Without an embedder, a describer has nothing to describe for.
+            query_describe_model: (engine.query_describer.as_ref())
+                .filter(|_| engine.embedder.is_some())
+                .map(|d| d.model().to_string()),
             engine: OnceLock::from(engine),
             describe_model,
             waiting: Mutex::new(String::new()),

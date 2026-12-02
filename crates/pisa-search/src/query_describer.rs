@@ -217,16 +217,8 @@ impl QueryDescriber {
     /// when the wait ends is kept for the next search that asks.
     pub async fn describe(&self, prompts: &[Option<String>]) -> Vec<Answer> {
         let mut out: Vec<Answer> = vec![None; prompts.len()];
-        if (self.paused.lock().unwrap()).is_some_and(|until| Instant::now() < until) {
-            let why = Missing::new(
-                "describing is paused, the model's API refused the key",
-                false,
-            );
-            for (o, p) in out.iter_mut().zip(prompts) {
-                *o = p.as_ref().map(|_| Err(why.clone()));
-            }
-            return out;
-        }
+        // Paused, nothing new is asked; what was written is still used.
+        let paused = (self.paused.lock().unwrap()).is_some_and(|until| Instant::now() < until);
         let deadline = tokio::time::Instant::now() + self.wait;
         let mut waits = Vec::new();
         {
@@ -244,6 +236,11 @@ impl QueryDescriber {
                         continue;
                     }
                     _ => {}
+                }
+                if paused {
+                    let why = "describing is paused, the model's API refused the key";
+                    out[i] = Some(Err(Missing::new(why, false)));
+                    continue;
                 }
                 let permit = if self.queue {
                     None
