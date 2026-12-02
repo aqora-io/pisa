@@ -176,8 +176,6 @@ docker build -f docker/Dockerfile --target corpus --output search/corpus .
 # Keep descriptions of declarations unchanged but for docstring whitespace,
 # which Lean releases reformat.
 pisa-search carry --from search/work/corpus-previous --corpus search/corpus --informal search/store
-# Reuse LeanSearch v2's Mathlib descriptions (downloads 332 MB, verified by sha256).
-pisa-search import-lsv2 --corpus search/corpus --file search/lsv2.jsonl --informal search/store
 # Describe everything else with Claude (needs ANTHROPIC_API_KEY), and embed every
 # declaration as its description lands (needs SCW_SECRET_KEY). Try --sample 500 first.
 LIBS=Mathlib,Physlib,PhyslibAlpha,Batteries,Init,Std,QuantumInfo,Cslib
@@ -223,10 +221,18 @@ PISA_SEARCH_QDRANT=http://qdrant:6333 PISA_SEARCH_VERSION=$(jq -r .env_id search
   `build --embedding-model` names the same label. With `--follow FILE` it runs
   alongside `informalize`, embedding declarations as their descriptions land,
   until the file exists; then it embeds everything left and stops.
-- **Cost.** For the current index, Claude Haiku 5.5 described 30,896 of the
-  30,903 declarations that `carry` and LeanSearch v2 left without a
-  description, for $20.14; 433,006 of its 450,222 declarations have one
-  (`search/eval/v4.36.0-54500a67-qdrant.md`).
+- **LeanSearch v2's descriptions** aren't imported any more (`import-lsv2`
+  still can). Claude Haiku 5.5's retrieve better: describing again the
+  declarations of the current index that had one raised MathlibQR's fused
+  R@10 from 0.659 to 0.752 (`search/eval/v4.36.0-54500a67-haiku-qdrant.md`).
+  Imported, they would come back for declarations that changed.
+- **Cost.** Claude Haiku 5.5 costs about $0.0005 a description, judging
+  included. For the current index it described 30,896 declarations that
+  `carry` and LeanSearch v2 left without one ($20.14), then again the 274,528
+  that had LeanSearch v2's ($126.52 and $7.48 in a bench). 433,006 of its
+  450,222 declarations have a description, 408,560 of them Claude Haiku's;
+  instances, `.mk` constructors and generated names aren't described, and
+  some keep LeanSearch v2's.
 
 ## Publishing an index
 
@@ -234,12 +240,20 @@ From the pushed commit that built it, with the GitHub CLI logged in with
 write access to the repository. Every archive carries `search/NOTICE`, which
 the LeanSearch v2 descriptions require.
 
+GitHub refuses an asset of 2 GiB or more, so the store archive holds only
+the descriptions and the vectors of the label the bundle uses, not other
+labels' vectors; check the sizes before uploading, as `--clobber` deletes the
+old asset first.
+
 ```sh
 ENV_ID=$(jq -r .env_id search/bundle/manifest.json)
 mkdir -p search/release
-for d in bundle store corpus; do
+for d in bundle corpus; do
   tar -I 'zstd -T0' -cf search/release/$d.tar.zst -C search $d NOTICE
 done
+tar -I 'zstd -T0' -cf search/release/store.tar.zst -C search \
+  store/informal store/vectors/qwen3-embedding-8b@scaleway NOTICE
+ls -l search/release   # each under 2147483648 bytes
 # A new env_id gets a new release.
 gh release create index-$ENV_ID -R aqora-io/pisa --target "$(git rev-parse main)" \
   --title "Search index $ENV_ID" --notes "$(jq -c . search/bundle/manifest.json)" \
