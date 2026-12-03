@@ -353,7 +353,7 @@ pub async fn get(
     let version = parse_id(&id)?.version;
     let Params(GetParams { detail }) = q?;
     let reader = app.snapshots.version(&version);
-    let mut got = reader.get(&id).await?;
+    let mut got = pisa_db::scope::reading(reader.get(&id)).await?;
     if detail != Some(Detail::Declarations) {
         let full = std::mem::take(&mut got.check.declarations);
         let allowed = reader.allowed_axioms();
@@ -388,7 +388,7 @@ pub async fn list(
         .snapshots
         .version(&app.read_version(version.as_deref()).await?);
     let listed = reader.list(&q.labels, q.limit, q.after.as_deref(), q.heads);
-    Ok(Json(listed.await?))
+    Ok(Json(pisa_db::scope::reading(listed).await?))
 }
 
 /// `GET /snapshots`'s filters, page and `heads`.
@@ -1016,7 +1016,8 @@ pub async fn dependents(
     let (_, labels) = label_query(query.as_deref().unwrap_or_default())
         .map_err(|e| ApiError::new(ErrorKind::BadRequest, e))?;
     let reader = app.snapshots.version(&version);
-    Ok(Json(reader.dependents(&id, &labels).await?))
+    let dependents = reader.dependents(&id, &labels);
+    Ok(Json(pisa_db::scope::reading(dependents).await?))
 }
 
 #[utoipa::path(

@@ -35,7 +35,8 @@ pub async fn compare_against(pool: &Arc<Pool>, id: &str, outcome: &mut CheckOutc
         snapshot_id: id.to_string(),
         allow: None,
     };
-    let spec = match reader.replacing(&replaces).await {
+    // Any group of the job's scope reads the snapshot, as the server did.
+    let spec = match pisa_db::scope::reading(reader.replacing(&replaces)).await {
         Ok(spec) => spec,
         Err(e) => {
             outcome.error = Some(e);

@@ -71,13 +71,12 @@ async fn with_links(
             .await?;
         found.extend(links.into_iter().map(|l| (l.0.clone(), l)));
     }
-    let scope = crate::scope::current();
     let mut entries = Vec::new();
     for row in rows {
         let link = found.remove(&row.0);
         let (e, meta) = entry_from_row(row, link)?;
-        // An entry outside the request's scope isn't there for it.
-        if scope.matches(&meta.labels) {
+        // An entry that the request's scope doesn't reach isn't there for it.
+        if crate::scope::reaches(&meta.labels) {
             entries.push((e, meta));
         }
     }
@@ -356,6 +355,13 @@ async fn entry_in(conn: &mut Conn, v: &str, e: &str) -> Result<Option<EntryMeta>
     Ok(found.into_iter().next().map(|(_, meta)| meta))
 }
 
+/// Entry `e`, if the request can change it: if an editable group of its
+/// scope reaches it, within `reading` too.
+async fn editable_in(conn: &mut Conn, v: &str, e: &str) -> Result<Option<EntryMeta>, Fail> {
+    let found = entry_in(conn, v, e).await?;
+    Ok(found.filter(|meta| crate::scope::current().edits(&meta.labels)))
+}
+
 /// The entry made with idempotency key `k`, if there is one.
 async fn keyed_in(conn: &mut Conn, v: &str, k: &str) -> Result<Option<(String, EntryMeta)>, Fail> {
     let k = crate::scope::current().key(k);
@@ -380,17 +386,30 @@ async fn replacers_in(conn: &mut Conn, v: &str, e: &str) -> Result<Vec<(String, 
     entries_by_id(conn, v, &ids).await
 }
 
-/// Fails with `not_found` if `entry` replaces an entry that is gone, and
-/// with `conflict` if another entry replaces it already and `entry` doesn't
-/// fork.
+/// The entries whose link replaces `e`, oldest first, that the request can
+/// change: those an editable group of its scope reaches, within `reading`
+/// too.
+async fn editable_replacers_in(
+    conn: &mut Conn,
+    v: &str,
+    e: &str,
+) -> Result<Vec<(String, EntryMeta)>, Fail> {
+    let scope = crate::scope::current();
+    let found = replacers_in(conn, v, e).await?;
+    Ok(found
+        .into_iter()
+        .filter(|(_, meta)| scope.edits(&meta.labels))
+        .collect())
+}
+
+/// Fails with `not_found` if `entry` replaces an entry that is gone, or that
+/// the request can't change, and with `conflict` if another entry replaces
+/// it already and `entry` doesn't fork.
 async fn check_replaced(conn: &mut Conn, v: &str, entry: &NewEntry) -> Result<(), Fail> {
     let Some(replaces) = &entry.replaces else {
         return Ok(());
     };
-    let kept: bool = diesel::select(exists(entries::table.find((v, &replaces.snapshot_id))))
-        .get_result(conn)
-        .await?;
-    if !kept {
+    if editable_in(conn, v, &replaces.snapshot_id).await?.is_none() {
         return Err(Fail::Api(Error::new(
             ErrorKind::NotFound,
             "the replaced snapshot was deleted while this one was being built".to_string(),
@@ -478,8 +497,15 @@ async fn add(
     entry: &NewEntry,
 ) -> Result<(String, EntryMeta), Fail> {
     let e = uuid::Uuid::new_v4().simple().to_string();
-    // What a request creates carries its scope.
+    // What a request creates carries its scope's home, and a scope without
+    // one creates nothing.
     let scope = crate::scope::current();
+    if scope.is_read_only() {
+        return Err(Fail::Api(Error::new(
+            ErrorKind::Forbidden,
+            "the request's scope is read-only: it keeps nothing",
+        )));
+    }
     let mut labels = entry.labels.clone();
     scope
         .merge_into(&mut labels)
@@ -516,10 +542,7 @@ async fn add(
         .execute(conn)
         .await?;
     if let Some(a) = &entry.amends {
-        let kept: bool = diesel::select(exists(entries::table.find((v, &a.amends))))
-            .get_result(conn)
-            .await?;
-        if !kept {
+        if editable_in(conn, v, &a.amends).await?.is_none() {
             return Err(Fail::Api(Error::new(
                 ErrorKind::NotFound,
                 "the amended snapshot was deleted while this one was being built".to_string(),
@@ -555,10 +578,7 @@ async fn add(
             .await?;
     }
     if let Some(r) = &entry.refutes {
-        let kept: bool = diesel::select(exists(entries::table.find((v, &r.spec))))
-            .get_result(conn)
-            .await?;
-        if !kept {
+        if editable_in(conn, v, &r.spec).await?.is_none() {
             return Err(Fail::Api(Error::new(
                 ErrorKind::NotFound,
                 "the refuted spec was deleted while this snapshot was being built".to_string(),
@@ -1021,14 +1041,14 @@ pub(crate) async fn remove_entry(
         let mut c = conn(db).await?;
         let conn = &mut *c;
         tx!(conn, {
-            let Some(meta) = entry_in(conn, v, e).await? else {
+            let Some(meta) = editable_in(conn, v, e).await? else {
                 return Err(Fail::Api(unknown_entry(v, e)));
             };
             let root = run_root_of(conn, v, e).await?;
             let mut repointed = Vec::new();
             // Load-bearing even for a root: under SERIALIZABLE this read makes
             // the delete conflict with a create replacing the entry.
-            for (r, replacer) in replacers_in(conn, v, e).await? {
+            for (r, replacer) in editable_replacers_in(conn, v, e).await? {
                 // A root has no link to give: what replaces it keeps its own.
                 let Some((replaces, replacement)) = splice(&meta, &replacer) else {
                     break;
@@ -1070,7 +1090,7 @@ pub(crate) async fn remove_branch(
         let mut c = conn(db).await?;
         let conn = &mut *c;
         tx!(conn, {
-            let Some(first) = entry_in(conn, v, e).await? else {
+            let Some(first) = editable_in(conn, v, e).await? else {
                 return Err(Fail::Api(unknown_entry(v, e)));
             };
             let root = run_root_of(conn, v, e).await?;
@@ -1080,7 +1100,7 @@ pub(crate) async fn remove_branch(
             let mut owners = vec![first.module];
             let mut next = 0;
             while next < ids.len() {
-                for (r, meta) in replacers_in(conn, v, &ids[next]).await? {
+                for (r, meta) in editable_replacers_in(conn, v, &ids[next]).await? {
                     ids.push(r);
                     owners.push(meta.module);
                 }
@@ -1127,13 +1147,13 @@ pub(crate) async fn remove_branch(
     Ok(removed)
 }
 
-/// Up to `limit` entries, newest first, with every label in `labels`, from
-/// before the entry created at `after`'s time with `after`'s id. With
-/// `heads`, only those that no entry replaces.
+/// Up to `limit` entries, newest first, with every label of one of
+/// `alternatives`, from before the entry created at `after`'s time with
+/// `after`'s id. With `heads`, only those that no entry replaces.
 pub(crate) async fn list(
     db: &Handle,
     v: &str,
-    labels: &[(String, String)],
+    alternatives: &[Vec<(String, String)>],
     limit: i64,
     after: Option<(i64, &str)>,
     heads: bool,
@@ -1156,7 +1176,7 @@ pub(crate) async fn list(
                 .or(entries::created_micros.eq(created).and(entries::id.lt(e))),
         );
     }
-    let rows = label_filter(query, labels)
+    let rows = label_filter(query, alternatives)
         .order((entries::created_micros.desc(), entries::id.desc()))
         .limit(limit)
         .select(ENTRY)
@@ -1284,12 +1304,13 @@ pub(crate) async fn replacers_among(
     Ok(found)
 }
 
-/// The entries on `modules` with every label in `labels`, oldest first.
+/// The entries on `modules` with every label of one of `alternatives`,
+/// oldest first.
 pub(crate) async fn entries_on(
     db: &Handle,
     v: &str,
     modules: &[String],
-    labels: &[(String, String)],
+    alternatives: &[Vec<(String, String)>],
 ) -> Result<Vec<(String, EntryMeta)>, Error> {
     let mut c = conn(db).await?;
     let mut rows = Vec::new();
@@ -1299,7 +1320,7 @@ pub(crate) async fn entries_on(
             .filter(entries::module.eq_any(chunk.to_vec()))
             .into_boxed();
         rows.extend(
-            label_filter(query, labels)
+            label_filter(query, alternatives)
                 .select(ENTRY)
                 .load::<EntryRow>(&mut *c)
                 .await
@@ -1320,7 +1341,7 @@ pub(crate) async fn set_labels(
         let mut c = conn(db).await?;
         let conn = &mut *c;
         tx!(conn, {
-            let Some(mut meta) = entry_in(conn, v, e).await? else {
+            let Some(mut meta) = editable_in(conn, v, e).await? else {
                 return Err(Fail::Api(unknown_entry(v, e)));
             };
             if let Some(key) = crate::scope::current().touched(labels.keys()) {
@@ -2101,7 +2122,7 @@ pub(crate) async fn rename_run(db: &Handle, v: &str, e: &str, name: &str) -> Res
         let mut c = conn(db).await?;
         let conn = &mut *c;
         tx!(conn, {
-            if entry_in(conn, v, e).await?.is_none() {
+            if editable_in(conn, v, e).await?.is_none() {
                 return Err(Fail::Api(unknown_entry(v, e)));
             }
             let root = run_root_of(conn, v, e).await?;

@@ -1121,9 +1121,11 @@ impl Engine {
         // Within a scope, only a module with a head in it.
         let scope = pisa_db::scope::current();
         let module = match module.filter(|_| self.snapshots.is_some()) {
+            // A scope with groups and no home reaches no snapshot yet.
+            Some(_) if !scope.is_empty() && scope.home().is_none() => None,
             Some(m) if !scope.is_empty() => {
                 let q = Query {
-                    snapshots: SnapshotScope::Labels(scope.labels().clone()),
+                    snapshots: SnapshotScope::Labels(scope.home().cloned().unwrap_or_default()),
                     ..Default::default()
                 };
                 let modules = self.scopes(std::slice::from_ref(&q)).await?;
@@ -1692,7 +1694,9 @@ fn in_request_scope(snapshots: &SnapshotScope) -> SnapshotScope {
     }
     match snapshots {
         SnapshotScope::None => SnapshotScope::None,
-        SnapshotScope::All => SnapshotScope::Labels(scope.labels().clone()),
+        // A scope with groups and no home reaches no snapshot yet.
+        _ if scope.home().is_none() => SnapshotScope::None,
+        SnapshotScope::All => SnapshotScope::Labels(scope.home().cloned().unwrap_or_default()),
         SnapshotScope::Labels(labels) => {
             let mut labels = labels.clone();
             match scope.merge_into(&mut labels) {

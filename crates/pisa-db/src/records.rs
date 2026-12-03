@@ -212,7 +212,7 @@ mod tests {
 
     #[tokio::test]
     async fn documents_sessions_and_states_keep_to_their_scope() {
-        use crate::scope::{Scope, within};
+        use crate::scope::{Scope, reading, within};
         for (_, r, _) in records().await {
             let a = Scope::parse("user=a").unwrap();
             let state = StateRow {
@@ -234,6 +234,17 @@ mod tests {
                 assert!(r.state("t").await.unwrap().is_none());
                 assert!(!r.delete_document("d").await.unwrap());
             })
+            .await;
+            // A read-only group reaches snapshots only, inside `reading` too.
+            let others = Scope::parse("user=b; readonly user=a").unwrap();
+            within(
+                others,
+                reading(async {
+                    assert!(r.document("d").await.unwrap().is_none());
+                    assert!(r.session("s").await.unwrap().is_none());
+                    assert!(r.state("t").await.unwrap().is_none());
+                }),
+            )
             .await;
             within(a, async {
                 assert!(r.session("s").await.unwrap().is_some());

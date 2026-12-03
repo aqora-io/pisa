@@ -1155,7 +1155,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_is_read_and_cancelled_in_its_scope_only() {
-        use crate::scope::{Scope, within};
+        use crate::scope::{Scope, reading, within};
         for q in queues().await {
             let a = Scope::parse("user=a").unwrap();
             let (_, token) = within(a.clone(), q.enqueue_async(&job(Some("v"), 1), "check"))
@@ -1175,6 +1175,10 @@ mod tests {
                     .is_none()
             );
             assert!(within(elsewhere, q.cancel(&token)).await.unwrap().is_none());
+            // A read-only group reaches snapshots only, inside `reading` too.
+            let others = Scope::parse("user=b; readonly user=a").unwrap();
+            let status = within(others, reading(q.status(&token))).await;
+            assert!(status.unwrap().is_none());
             assert!(within(a.clone(), q.status(&token)).await.unwrap().is_some());
             assert!(q.status(&token).await.unwrap().is_some());
             assert!(within(a, q.cancel(&token)).await.unwrap().is_some());

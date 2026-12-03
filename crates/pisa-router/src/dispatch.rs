@@ -97,6 +97,9 @@ pub enum DispatchError {
     ServerStopped,
     #[error("the job queue is unavailable, retry later: {0}")]
     Unavailable(String),
+    /// The request's scope has no editable group, so nothing was queued.
+    #[error("{0}")]
+    Forbidden(String),
 }
 
 fn lost_message(attempts: u32, exhausted: bool) -> String {
@@ -299,8 +302,7 @@ impl Dispatcher {
             header_key: None,
             header: None,
             document: None,
-            job: wire::scoped(job, &pisa_db::scope::current())
-                .map_err(|e| DispatchError::Unavailable(format!("encoding the job: {e}")))?,
+            job: scoped(job)?,
             max_wait: self.cfg.max_wait,
             max_attempts: 1,
         };
@@ -541,9 +543,7 @@ impl Dispatcher {
     }
 
     fn new_job(&self, p: Prepared) -> Result<NewJob, DispatchError> {
-        // The worker runs it in the request's scope.
-        let job = wire::scoped(&p.job, &pisa_db::scope::current())
-            .map_err(|e| DispatchError::Unavailable(format!("encoding the job: {e}")))?;
+        let job = scoped(&p.job)?;
         let route = p.route;
         Ok(NewJob {
             version: route.version,
@@ -568,6 +568,19 @@ impl Dispatcher {
             }
         }
     }
+}
+
+/// `job` as the queue keeps it, with the request's scope, which its worker
+/// runs it in. A scope without an editable group queues nothing.
+fn scoped(job: &Job) -> Result<serde_json::Value, DispatchError> {
+    let scope = pisa_db::scope::current();
+    if scope.is_read_only() {
+        return Err(DispatchError::Forbidden(
+            "the request's scope is read-only: it runs and keeps nothing".into(),
+        ));
+    }
+    wire::scoped(job, &scope)
+        .map_err(|e| DispatchError::Unavailable(format!("encoding the job: {e}")))
 }
 
 /// How the queue records `kind`: as the API names it.
@@ -665,6 +678,33 @@ mod tests {
             matches!(*done, Err(DispatchError::ServerStopped)),
             "{done:?}"
         );
+    }
+
+    /// A scope without an editable group queues nothing, of a server's own
+    /// or for a worker.
+    #[tokio::test]
+    async fn a_read_only_scope_queues_nothing() {
+        let queue = Queue::new(Db::memory().await, "q");
+        let d = Dispatcher::start(queue, DispatchConfig::default()).await;
+        let job = Job::SnapshotRebuild(SnapshotRebuildJob {
+            from: "f".into(),
+            to: "t".into(),
+            labels: Default::default(),
+            allow_changes: false,
+        });
+        let p = Prepared {
+            job: job.clone(),
+            route: Route::default(),
+            priority: Priority::Batch,
+        };
+        let scope = pisa_db::scope::Scope::parse("readonly public=true").unwrap();
+        pisa_db::scope::within(scope, async {
+            let held = d.hold(JobKind::RebuildSnapshots, &job).await;
+            assert!(matches!(held, Err(DispatchError::Forbidden(_))));
+            let queued = d.submit_async(JobKind::RebuildSnapshots, p).await;
+            assert!(matches!(queued, Err(DispatchError::Forbidden(_))));
+        })
+        .await;
     }
 
     /// A request waiting on a job whose worker is lost is told whether

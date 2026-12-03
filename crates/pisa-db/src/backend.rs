@@ -63,8 +63,11 @@ pub(crate) mod pg {
     use std::sync::Arc;
 
     use diesel::pg::Pg;
-    use diesel::sql_types::Text;
-    use diesel::{PgJsonbExpressionMethods, QueryDsl, QueryResult};
+    use diesel::sql_types::{Bool, Text};
+    use diesel::{
+        BoolExpressionMethods, BoxableExpression, IntoSql, PgJsonbExpressionMethods, QueryDsl,
+        QueryResult,
+    };
     use diesel_async::pooled_connection::deadpool::Object;
     use diesel_async::{AnsiTransactionManager, AsyncPgConnection, RunQueryDsl};
 
@@ -120,19 +123,29 @@ pub(crate) mod pg {
         SELECT i.module, i.parent, i.position FROM module_imports i
         JOIN closure c ON i.module = c.module WHERE i.version = $1";
 
-    /// `labels @> {…}`, which the GIN index on labels serves.
+    /// `labels @> {…}` for each of `alternatives`, or'd, which the GIN index
+    /// on labels serves. An alternative with no labels matches every entry,
+    /// and no alternative none.
     fn label_filter<'a>(
         query: entries::BoxedQuery<'a, Pg>,
-        labels: &'a [(String, String)],
+        alternatives: &'a [Vec<(String, String)>],
     ) -> entries::BoxedQuery<'a, Pg> {
-        if labels.is_empty() {
+        type Filter = Box<dyn BoxableExpression<entries::table, Pg, SqlType = Bool>>;
+        if alternatives.iter().any(Vec::is_empty) {
             return query;
         }
-        let wanted: serde_json::Map<String, serde_json::Value> = labels
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone().into()))
-            .collect();
-        query.filter(entries::labels.contains(serde_json::Value::Object(wanted)))
+        let contains = |labels: &Vec<(String, String)>| -> Filter {
+            let wanted: serde_json::Map<String, serde_json::Value> = labels
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone().into()))
+                .collect();
+            Box::new(entries::labels.contains(serde_json::Value::Object(wanted)))
+        };
+        let any = alternatives.iter().map(contains);
+        match any.reduce(|a, b| Box::new(a.or(b))) {
+            Some(any) => query.filter(any),
+            None => query.filter(false.into_sql::<Bool>()),
+        }
     }
 
     mod catalog {
@@ -165,9 +178,12 @@ pub(crate) mod pg {
 pub(crate) mod sqlite {
     use std::sync::Arc;
 
-    use diesel::sql_types::{Jsonb, Nullable, Text};
+    use diesel::sql_types::{Bool, Jsonb, Nullable, Text};
     use diesel::sqlite::Sqlite;
-    use diesel::{ExpressionMethods, QueryDsl, QueryResult, SqliteConnection};
+    use diesel::{
+        BoolExpressionMethods, BoxableExpression, ExpressionMethods, IntoSql, QueryDsl,
+        QueryResult, SqliteConnection,
+    };
     use diesel_async::sync_connection_wrapper::SyncConnectionWrapper;
     use diesel_async::{AsyncConnection, TransactionManager};
     use tokio::sync::MutexGuard;
@@ -235,16 +251,32 @@ pub(crate) mod sqlite {
         fn json_extract(json: Jsonb, path: Text) -> Nullable<Text>;
     }
 
-    /// One `json_extract` per label: SQLite has no `@>`. Label keys are
-    /// `[A-Za-z0-9._/-]`, so they can be quoted in a path as they are.
+    /// For each of `alternatives`, one `json_extract` per label, and'd, and
+    /// the alternatives or'd: SQLite has no `@>`. Label keys are
+    /// `[A-Za-z0-9._/-]`, so they can be quoted in a path as they are. An
+    /// alternative with no labels matches every entry, and no alternative
+    /// none.
     fn label_filter<'a>(
-        mut query: entries::BoxedQuery<'a, Sqlite>,
-        labels: &'a [(String, String)],
+        query: entries::BoxedQuery<'a, Sqlite>,
+        alternatives: &'a [Vec<(String, String)>],
     ) -> entries::BoxedQuery<'a, Sqlite> {
-        for (k, v) in labels {
-            query = query.filter(json_extract(entries::labels, format!("$.\"{k}\"")).eq(v));
+        type Filter<'v> =
+            Box<dyn BoxableExpression<entries::table, Sqlite, SqlType = Nullable<Bool>> + 'v>;
+        if alternatives.iter().any(Vec::is_empty) {
+            return query;
         }
-        query
+        let equals = |(k, v): &'a (String, String)| -> Filter<'a> {
+            Box::new(json_extract(entries::labels, format!("$.\"{k}\"")).eq(v))
+        };
+        let all = |labels: &'a Vec<(String, String)>| {
+            let each = labels.iter().map(equals);
+            each.reduce(|a, b| Box::new(a.and(b)))
+        };
+        let any = alternatives.iter().filter_map(all);
+        match any.reduce(|a, b| Box::new(a.or(b))) {
+            Some(any) => query.filter(any),
+            None => query.filter(false.into_sql::<Bool>()),
+        }
     }
 
     mod catalog {

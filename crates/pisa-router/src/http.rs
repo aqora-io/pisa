@@ -158,6 +158,7 @@ impl From<DispatchError> for api::Error {
                 (ErrorKind::WorkerLost, Some(*resend_safe))
             }
             DispatchError::ServerStopped => (ErrorKind::WorkerLost, Some(true)),
+            DispatchError::Forbidden(_) => (ErrorKind::Forbidden, None),
         };
         api::Error {
             resend_safe,
@@ -306,8 +307,9 @@ impl App {
     }
 
     /// Refuses what normalised `header` can't import: an open document's
-    /// module, and, within a scope, a snapshot module no entry in the scope
-    /// is on, which is `not_found` as for one that doesn't exist.
+    /// module, and, within a scope, a snapshot module no entry that a group
+    /// of the scope reads is on, which is `not_found` as for one that
+    /// doesn't exist.
     pub(crate) async fn guard_imports(
         &self,
         requested: Option<&str>,
@@ -324,7 +326,8 @@ impl App {
             return Ok(());
         }
         let version = self.read_version(requested).await.map_err(|e| e.0)?;
-        match self.snapshots.version(&version).unreachable(&ids).await? {
+        let reader = self.snapshots.version(&version);
+        match pisa_db::scope::reading(reader.unreachable(&ids)).await? {
             Some(id) => Err(pisa_db::catalog::unknown_module(&id)),
             None => Ok(()),
         }
@@ -511,7 +514,8 @@ async fn check(
 }
 
 /// The version a check against snapshot `id` runs on, which must be the
-/// requested one if it names one: the snapshot's, which must exist.
+/// requested one if it names one: the snapshot's, which must exist where a
+/// group of the request's scope reads it.
 async fn against(app: &App, id: &str, requested: Option<&str>) -> Result<String, ApiError> {
     let parsed = snapshots::parse_id(id)?;
     if let Some(v) = requested.and_then(|v| app.versions.resolve(Some(v)))
@@ -524,7 +528,8 @@ async fn against(app: &App, id: &str, requested: Option<&str>) -> Result<String,
         return Err(ApiError::new(ErrorKind::BadRequest, message));
     }
     let reader = app.snapshots.version(&parsed.version);
-    if reader.catalog().find_entry(&parsed.entry).await?.is_none() {
+    let found = pisa_db::scope::reading(reader.catalog().find_entry(&parsed.entry)).await?;
+    if found.is_none() {
         return Err(ApiError::new(
             ErrorKind::NotFound,
             format!("no snapshot {id}"),

@@ -545,12 +545,13 @@ pub(crate) fn entry_from_row(
     link: Option<LinkRow>,
 ) -> Result<(String, EntryMeta), Fail> {
     let (e, module, labels, key, created, holes, source, runs) = row;
-    // A key is stored after its scope's text; give it back without.
+    // A key is stored after its scope's text; give it back without, and
+    // within a scope, only to the scope that made it.
     let scope = crate::scope::current();
-    let key = key.map(|k| match k.strip_prefix(&scope.key("")) {
-        Some(own) if !scope.is_empty() => own.to_string(),
-        _ => k,
-    });
+    let key = match key {
+        Some(k) if !scope.is_empty() => k.strip_prefix(&scope.key("")).map(str::to_string),
+        key => key,
+    };
     let (replaces, replacement) = match link {
         Some((_, replaced, allow, replacement)) => (
             Some(Replaces {
@@ -665,23 +666,30 @@ pub fn name_taken(v: &str, name: &str, root: &str) -> Error {
 
 pub(crate) use pisa_protocol::now_micros;
 
-/// `labels` with each key once, or `None` if they give a key two values,
-/// which no entry matches: an entry has one value per key.
-fn wanted(labels: &[(String, String)]) -> Option<Vec<(String, String)>> {
-    // A read keeps to the request's scope too.
-    let scope = crate::scope::current().pairs();
-    let mut wanted: BTreeMap<&str, &str> = BTreeMap::new();
-    for (k, value) in labels.iter().chain(&scope) {
-        if wanted.insert(k, value).is_some_and(|old| old != value) {
-            return None;
+/// What an entry needs to match `labels` in the request's scope, as
+/// alternatives: for each group that reaches entries now (see
+/// [`groups`](crate::scope::groups)), `labels` and the group's labels, each
+/// key once; without a scope, `labels` alone. A group that `labels` give a
+/// key another value drops out, as does everything if `labels` give a key
+/// two values: an entry has one value per key. No alternative means nothing
+/// matches.
+fn wanted(labels: &[(String, String)]) -> Vec<Vec<(String, String)>> {
+    let groups = crate::scope::groups().unwrap_or_else(|| vec![BTreeMap::new()]);
+    let and = |group: &BTreeMap<String, String>| {
+        let mut wanted: BTreeMap<&str, &str> = BTreeMap::new();
+        for (k, value) in labels.iter().map(|(k, v)| (k, v)).chain(group) {
+            if wanted.insert(k, value).is_some_and(|old| old != value) {
+                return None;
+            }
         }
-    }
-    Some(
-        wanted
-            .into_iter()
-            .map(|(k, value)| (k.to_string(), value.to_string()))
-            .collect(),
-    )
+        Some(
+            wanted
+                .into_iter()
+                .map(|(k, value)| (k.to_string(), value.to_string()))
+                .collect(),
+        )
+    };
+    groups.iter().filter_map(and).collect()
 }
 
 /// The creation time and id of the entry at listing cursor `after` (see
@@ -845,9 +853,10 @@ impl Catalog {
         after: Option<&str>,
         heads: bool,
     ) -> Result<(Vec<(String, EntryMeta)>, Option<String>), Error> {
-        let Some(wanted) = wanted(labels) else {
+        let wanted = wanted(labels);
+        if wanted.is_empty() {
             return Ok((Vec::new(), None));
-        };
+        }
         let after = after.map(parse_cursor).transpose()?;
         let limit_rows = i64::try_from(limit).unwrap_or(i64::MAX);
         let entries: Vec<(String, EntryMeta)> = dispatch!(
@@ -924,9 +933,10 @@ impl Catalog {
         modules: &[String],
         labels: &[(String, String)],
     ) -> Result<Vec<(String, EntryMeta)>, Error> {
-        let Some(wanted) = wanted(labels) else {
+        let wanted = wanted(labels);
+        if wanted.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         dispatch!(&self.db, entries_on(&self.version, modules, &wanted))
     }
 
@@ -1543,6 +1553,272 @@ mod tests {
             let all = catalog.list(&[], 10, None, false).await.unwrap().0;
             assert_eq!(all.len(), 2);
             assert!(catalog.entry(&made).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_only_group_reads_and_changes_nothing() {
+        use crate::scope::{Scope, reading, within};
+        for catalog in catalogs().await {
+            let with_key = |labels: &[(&str, &str)]| NewEntry {
+                key: Some("k".into()),
+                ..labelled(labels)
+            };
+            let (shared, private) = within(Scope::parse("user=b").unwrap(), async {
+                let public = with_key(&[("public", "true")]);
+                let (shared, ..) = catalog.commit("s", &meta("s"), None, public).await.unwrap();
+                let (private, ..) = catalog
+                    .commit("p", &meta("p"), None, no_labels())
+                    .await
+                    .unwrap();
+                (shared, private)
+            })
+            .await;
+            let (mine, both) = within(Scope::parse("user=a").unwrap(), async {
+                let (mine, ..) = catalog
+                    .commit("m", &meta("m"), None, with_key(&[]))
+                    .await
+                    .unwrap();
+                let public = labelled(&[("public", "true")]);
+                let (both, ..) = catalog.commit("o", &meta("o"), None, public).await.unwrap();
+                (mine, both)
+            })
+            .await;
+            let ids = |listed: Vec<(String, EntryMeta)>| -> Vec<String> {
+                listed.into_iter().map(|(e, _)| e).collect()
+            };
+            let pair = |k: &str, v: &str| [(k.to_string(), v.to_string())];
+            let scope = Scope::parse("user=a; readonly public=true").unwrap();
+            within(scope.clone(), async {
+                // Outside `reading`, as in `user=a`.
+                assert!(catalog.find_entry(&shared).await.unwrap().is_none());
+                let (listed, _) = catalog.list(&[], 10, None, false).await.unwrap();
+                assert_eq!(ids(listed), [both.clone(), mine.clone()]);
+            })
+            .await;
+            within(
+                scope,
+                reading(async {
+                    assert!(catalog.find_entry(&shared).await.unwrap().is_some());
+                    assert!(catalog.find_entry(&private).await.unwrap().is_none());
+                    // `both`, which two groups reach, once, and pages in order.
+                    let all = [both.clone(), mine.clone(), shared.clone()];
+                    let (listed, end) = catalog.list(&[], 10, None, false).await.unwrap();
+                    assert_eq!((ids(listed), end), (all.to_vec(), None));
+                    let (first, next) = catalog.list(&[], 2, None, false).await.unwrap();
+                    let after = next.as_deref();
+                    let (rest, end) = catalog.list(&[], 2, after, false).await.unwrap();
+                    assert_eq!(
+                        ([ids(first), ids(rest)].concat(), end),
+                        (all.to_vec(), None)
+                    );
+                    // A filter and'd with each group: one it contradicts drops out.
+                    let public = pair("public", "true");
+                    let (listed, _) = catalog.list(&public, 10, None, false).await.unwrap();
+                    assert_eq!(ids(listed), [both.clone(), shared.clone()]);
+                    let theirs = pair("user", "b");
+                    let (listed, _) = catalog.list(&theirs, 10, None, false).await.unwrap();
+                    assert_eq!(ids(listed), std::slice::from_ref(&shared));
+                    let nobody = pair("user", "c");
+                    let (listed, _) = catalog.list(&nobody, 10, None, false).await.unwrap();
+                    assert!(listed.is_empty());
+                    let on = catalog.entries_on(&["s".into()], &[]).await.unwrap();
+                    assert_eq!(ids(on), std::slice::from_ref(&shared));
+                    let on = catalog.entries_on(&["p".into()], &[]).await.unwrap();
+                    assert!(on.is_empty());
+                    // What only a read-only group reaches can't be changed.
+                    let edit = BTreeMap::from([("x".to_string(), Some("1".to_string()))]);
+                    let refused = catalog.set_labels(&shared, &edit).await.unwrap_err();
+                    assert_eq!(refused.kind, ErrorKind::NotFound);
+                    let refused = catalog.remove_entry(&shared).await.unwrap_err();
+                    assert_eq!(refused.kind, ErrorKind::NotFound);
+                    let refused = catalog.remove_branch(&shared).await.unwrap_err();
+                    assert_eq!(refused.kind, ErrorKind::NotFound);
+                    let refused = catalog.rename_run(&shared, "n").await.unwrap_err();
+                    assert_eq!(refused.kind, ErrorKind::NotFound);
+                    // A read-only group's key can be set, an editable group's not.
+                    let publish = BTreeMap::from([("public".to_string(), Some("true".into()))]);
+                    assert!(catalog.set_labels(&mine, &publish).await.is_ok());
+                    let unscope = BTreeMap::from([("user".to_string(), None)]);
+                    let refused = catalog.set_labels(&mine, &unscope).await.unwrap_err();
+                    assert_eq!(refused.kind, ErrorKind::BadRequest);
+                    // Another's idempotency key isn't shown; the request's own is.
+                    let theirs = catalog.find_entry(&shared).await.unwrap().unwrap();
+                    assert_eq!(theirs.key, None);
+                    let own = catalog.find_entry(&mine).await.unwrap().unwrap();
+                    assert_eq!(own.key.as_deref(), Some("k"));
+                }),
+            )
+            .await;
+            let kept = catalog.entry(&shared).await.unwrap().labels;
+            let labels = BTreeMap::from([
+                ("public".into(), "true".into()),
+                ("user".into(), "b".into()),
+            ]);
+            assert_eq!(kept, labels);
+        }
+    }
+
+    /// A link's target is found through the editable groups, within
+    /// `reading` too: a create can't replace, amend or refute what only a
+    /// read-only group reaches.
+    #[tokio::test]
+    async fn a_read_only_group_is_no_links_target() {
+        use crate::scope::{Scope, reading, within};
+        for catalog in catalogs().await {
+            let public = labelled(&[("public", "true")]);
+            let shared = within(Scope::parse("user=b").unwrap(), async {
+                catalog
+                    .commit("s", &meta("s"), None, public)
+                    .await
+                    .unwrap()
+                    .0
+            })
+            .await;
+            within(Scope::parse("user=a").unwrap(), async {
+                catalog
+                    .commit("m", &meta("m"), None, no_labels())
+                    .await
+                    .unwrap();
+            })
+            .await;
+            let replacing = || NewEntry {
+                fork: true,
+                ..step(&shared, &[], &[], &[])
+            };
+            let amending = || NewEntry {
+                amends: Some(Amendment {
+                    amends: shared.clone(),
+                    reason: "t was false".into(),
+                    changes: Vec::new(),
+                    added: Vec::new(),
+                    holes: None,
+                }),
+                ..no_labels()
+            };
+            let refuting = || NewEntry {
+                refutes: Some(Refutation {
+                    spec: shared.clone(),
+                    target: "t".into(),
+                    theorem: "r".into(),
+                    target_hash: "h".into(),
+                }),
+                ..no_labels()
+            };
+            let scope = Scope::parse("user=a; readonly public=true").unwrap();
+            within(
+                scope,
+                reading(async {
+                    assert!(catalog.find_entry(&shared).await.unwrap().is_some());
+                    let entries: [&dyn Fn() -> NewEntry; 3] = [&replacing, &amending, &refuting];
+                    for entry in entries {
+                        let refused = catalog.commit("n", &meta("n"), None, entry()).await;
+                        assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
+                        let refused = catalog.add_entry("m", entry()).await;
+                        assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
+                    }
+                }),
+            )
+            .await;
+            // Nothing was written.
+            let stored = catalog.module("n").await.unwrap_err();
+            assert_eq!(stored.kind, ErrorKind::NotFound);
+            assert_eq!(catalog.list(&[], 10, None, false).await.unwrap().0.len(), 2);
+            assert!(catalog.replacers(&shared).await.unwrap().is_empty());
+            let shared = std::slice::from_ref(&shared);
+            assert!(catalog.amendments_of(shared).await.unwrap().is_empty());
+            assert!(catalog.refutations_of(shared).await.unwrap().is_empty());
+        }
+    }
+
+    /// A removal walks the entry's replacers through the editable groups,
+    /// within `reading` too: one that only a read-only group reaches is
+    /// neither linked past the entry nor removed with its branch.
+    #[tokio::test]
+    async fn a_removal_leaves_what_only_a_read_only_group_reaches() {
+        use crate::scope::{Scope, reading, within};
+        for catalog in catalogs().await {
+            let (mine, own) = within(Scope::parse("user=a").unwrap(), async {
+                let (root, ..) = catalog
+                    .commit("r", &meta("r"), None, no_labels())
+                    .await
+                    .unwrap();
+                let replacing = step(&root, &[], &[], &[]);
+                let (mine, ..) = catalog
+                    .commit("m", &meta("m"), None, replacing)
+                    .await
+                    .unwrap();
+                let (own, ..) = catalog
+                    .commit("o", &meta("o"), None, no_labels())
+                    .await
+                    .unwrap();
+                (mine, own)
+            })
+            .await;
+            // B's public replacers of each, made without a scope.
+            let theirs = |old: &str| NewEntry {
+                labels: BTreeMap::from([
+                    ("public".into(), "true".into()),
+                    ("user".into(), "b".into()),
+                ]),
+                ..step(old, &[], &[], &[])
+            };
+            let (after_mine, ..) = catalog
+                .commit("t", &meta("t"), None, theirs(&mine))
+                .await
+                .unwrap();
+            let (after_own, ..) = catalog
+                .commit("u", &meta("u"), None, theirs(&own))
+                .await
+                .unwrap();
+            let scope = Scope::parse("user=a; readonly public=true").unwrap();
+            within(
+                scope,
+                reading(async {
+                    catalog.remove_entry(&mine).await.unwrap();
+                    let (removed, _) = catalog.remove_branch(&own).await.unwrap();
+                    assert_eq!(removed, std::slice::from_ref(&own));
+                }),
+            )
+            .await;
+            for gone in [&mine, &own] {
+                let e = catalog.entry(gone).await.unwrap_err();
+                assert_eq!(e.kind, ErrorKind::NotFound);
+            }
+            // B's are there, linked as they were.
+            let kept = catalog.entry(&after_mine).await.unwrap();
+            assert_eq!(kept.replaces, link(&mine, &[]));
+            let kept = catalog.entry(&after_own).await.unwrap();
+            assert_eq!(kept.replaces, link(&own, &[]));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scope_without_an_editable_group_keeps_nothing() {
+        use crate::scope::{Scope, within};
+        for catalog in catalogs().await {
+            let named = NewEntry {
+                name: Some("n".into()),
+                ..no_labels()
+            };
+            let (root, ..) = catalog.commit("x", &meta("x"), None, named).await.unwrap();
+            within(Scope::parse("readonly public=true").unwrap(), async {
+                for labels in [&[][..], &[("public", "true")]] {
+                    let commit = catalog
+                        .commit("y", &meta("y"), None, labelled(labels))
+                        .await;
+                    assert_eq!(commit.unwrap_err().kind, ErrorKind::Forbidden);
+                    let add = catalog.add_entry("x", labelled(labels)).await;
+                    assert_eq!(add.unwrap_err().kind, ErrorKind::Forbidden);
+                }
+                let stored = catalog.module("y").await.unwrap_err();
+                assert_eq!(stored.kind, ErrorKind::NotFound);
+                // Its names are nobody's, not the unscoped ones.
+                assert!(catalog.run_named("n").await.unwrap().is_none());
+                assert!(catalog.run_roots(&["n".into()]).await.unwrap().is_empty());
+            })
+            .await;
+            assert_eq!(catalog.run_named("n").await.unwrap(), Some((root, true)));
         }
     }
 
