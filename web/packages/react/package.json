@@ -1,6 +1,6 @@
 {
   "name": "@aqora/pisa-react",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "React hooks for pisa: Lean checks, proof sessions, snapshots and declaration search, over TanStack Query",
   "license": "MIT OR Apache-2.0",
   "repository": {

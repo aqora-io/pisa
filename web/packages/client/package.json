@@ -1,6 +1,6 @@
 {
   "name": "@aqora/pisa-client",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A typed client for pisa's HTTP API: Lean checks, proof sessions, snapshots and declaration search",
   "license": "MIT OR Apache-2.0",
   "repository": {

@@ -280,7 +280,16 @@ them: [Retention](snapshots.md#retention).
 - **Scopes aren't access control.** A client sends its own `Pisa-Scope`
   (see [Scopes](api.md#scopes)). To keep tenants apart, have your proxy set
   the header from the identity it authenticated, replacing any the client
-  sent. Description flags ignore scopes and record nobody's identity.
+  sent. Description flags ignore scopes and record nobody's identity. The
+  proxy also decides which read-only groups a client may add to its own: a
+  tenant's own group, say `org=7,user=42`, and `readonly public=true` for
+  what tenants publish with that label. As it builds the header, it must:
+  - refuse a `;` or a `,` in each value it puts there, such as a user's id
+    from a token: either one starts another group or pair, which can be
+    another tenant's;
+  - put the tenant's own group first, as the first editable group is the
+    home, which stamps what a request creates;
+  - pass on no editable group that the client sent.
 - **Browsers.** No other origin may call the API from a browser unless
   `PISA_CORS_ORIGINS` names it; `*` allows any.
 - **Workers run code that clients send.** Three things contain it:

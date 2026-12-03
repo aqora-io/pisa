@@ -4432,7 +4432,7 @@
       "name": "MIT OR Apache-2.0"
     },
     "title": "pisa",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4451,7 +4451,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -4598,7 +4598,7 @@
         "operationId": "checkBatch",
         "parameters": [
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -4748,7 +4748,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -4888,7 +4888,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5011,7 +5011,7 @@
         "operationId": "openDocument",
         "parameters": [
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5143,7 +5143,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5256,7 +5256,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5398,7 +5398,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5540,7 +5540,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5816,7 +5816,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -5947,7 +5947,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6070,7 +6070,7 @@
         "operationId": "resolve",
         "parameters": [
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6211,7 +6211,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6331,7 +6331,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6454,7 +6454,7 @@
         "operationId": "search",
         "parameters": [
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6586,7 +6586,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6742,7 +6742,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -6866,7 +6866,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7062,7 +7062,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7182,7 +7182,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7338,7 +7338,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7458,7 +7458,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7624,7 +7624,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7802,7 +7802,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -7977,7 +7977,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8099,7 +8099,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8255,7 +8255,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8411,7 +8411,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8576,7 +8576,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8704,7 +8704,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8824,7 +8824,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -8968,7 +8968,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -9099,7 +9099,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,
@@ -9270,7 +9270,7 @@
             }
           },
           {
-            "description": "The request's scope, `key=value` labels separated by commas, e.g. `user=42`: what the request creates carries them, and what it names or reaches must, else it is a 404. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
             "in": "header",
             "name": "Pisa-Scope",
             "required": false,

@@ -137,10 +137,12 @@ fn scoped(spec: &mut Value) {
         "name": "Pisa-Scope",
         "in": "header",
         "required": false,
-        "description": "The request's scope, `key=value` labels separated by commas, e.g. \
-            `user=42`: what the request creates carries them, and what it names or reaches \
-            must, else it is a 404. Run names and idempotency keys are unique within a scope. \
-            Without it, the request is bounded by nothing.",
+        "description": "The request's scope: groups of `key=value` labels, separated by \
+            `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What \
+            the request creates carries the labels of the first editable group, and what \
+            it names or reaches must match a group, else it is a 404. A `readonly` group \
+            reaches snapshots only. Run names and idempotency keys are unique within a \
+            scope. Without it, the request is bounded by nothing.",
         "schema": {"type": "string"},
     });
     let Some(Value::Object(paths)) = spec.get_mut("paths") else {

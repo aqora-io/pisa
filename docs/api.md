@@ -316,33 +316,77 @@ and [Reaching a pool](environments.md#reaching-a-pool).
 ## Scopes
 
 A request may send `Pisa-Scope: user=42,org=7`: labels that keep it to one
-tenant, so that tenants can share a server.
-- **The header** is comma-separated `key=value` pairs, each key once, at
-  most 64, keys and values as for [labels](snapshots.md#labels) with no `,`
-  in a value. A malformed one is a 400 on every endpoint, `/health`
-  included. No header, or an empty one, is no scope, which bounds nothing.
-- **What it creates** has the scope's labels: snapshots, those a rebuild, a
-  settle or a resubmit copies included, documents, sessions, jobs and
-  acceptances. A create's `labels` that give a scope key another value keep
-  nothing (`bad_request` in `check.error`), and `PATCH /snapshots/{id}` that
-  changes or removes one is a 400.
-- **What it reads and names** must have them, or it is `not_found`, as for
-  what doesn't exist: snapshots by id, replaced, amended or refuted ones,
-  dependents, listings and label audits (the scope is added to their
-  filters), runs, their audits, exports, settles, rebuilds, resubmits and
-  acceptances, documents, sessions and their states, and jobs by id.
-- **Imports.** Code in a scope imports a snapshot module only if a snapshot
-  in the scope is on it, else `not_found` as for an unknown snapshot, and
-  names resolve to the scope's runs. A module's own imports come with it.
-  No code imports an open document's module, `PisaDocs.…` (400).
-- **Keys and names** are the scope's own: an idempotency key and a run name
-  are unique in a scope, so two tenants can use the same ones.
+tenant, so that tenants can share a server. A scope may have several groups
+of labels, some of them read-only:
+
+```
+Pisa-Scope: org=7,user=42; readonly public=true
+
+scope = group *( ";" group )                    any group may match (or)
+group = [ "readonly" 1*SP ] pair *( "," pair )  every pair must match (and)
+pair  = key "=" value
+```
+
+- **The header.**
+  - Pairs are `key=value`, keys and values as for
+    [labels](snapshots.md#labels), but a value has no `,` or `;`. Space
+    around groups, pairs, keys and values is trimmed, and blank groups and
+    pairs are skipped.
+  - At most 8 groups, and at most 64 pairs in a group. A key twice in a
+    group, and the same labels in two groups, are errors.
+  - A group is read-only when `readonly` is followed by space. `readonly`
+    with no pair after it is an error, and `readonly=1` is a pair.
+  - A malformed header is a 400 on every endpoint, `/health` included. No
+    header, or an empty one, is no scope, which bounds nothing.
+- **Groups.** What a request reaches is what any of its groups matches.
+  What it changes, and what it creates, uses the editable groups only; a
+  read-only group reaches snapshots, and nothing else:
+
+  | | Any group | Editable groups only |
+  | --- | --- | --- |
+  | A snapshot by id, listings and dependents, imports, a check's `against` | yes | |
+  | Search, `resolve`, `GET /declarations/{name}` with `module=` | yes | |
+  | Changing a snapshot: relabel, replace, amend, refute, verify, delete, naming a run | | yes |
+  | Rebuilds, settles, resubmits, exports, audits, acceptances, runs | | yes |
+  | Sessions and their states, documents, jobs | | yes |
+
+  What a group doesn't reach is `not_found`, as for what doesn't exist.
+- **The home** is the first editable group. What a request creates has its
+  labels: snapshots, those a rebuild, a settle or a resubmit copies
+  included, documents, sessions, jobs and acceptances. A create's `labels`
+  that give a home key another value keep nothing (`bad_request` in
+  `check.error`).
+- **Without an editable group**, a scope can list, read and search, and
+  creates nothing. A request that would queue a job is a 403 `forbidden`,
+  and `POST /check/batch` reports `forbidden` in each item's `error`, as it
+  does other item errors. No run name resolves.
+- **Label edits.** `PATCH /snapshots/{id}` can't set or remove a key of any
+  editable group (a 400), and can set a key of a read-only group. So under
+  `org=7,user=42; readonly public=true`, setting `public=true` on a snapshot
+  makes it readable to everyone with that group.
+- **Listings.** A listing's `label` filters apply to each group, and the
+  snapshots any group matches are listed, once each. A group that a filter
+  contradicts matches nothing, and the others still do. Order and `after`
+  work as without a scope.
+- **Imports.** Code imports a snapshot module only if a snapshot of the
+  scope is on it, else `not_found` as for an unknown snapshot. A module's
+  own imports come with it. Names resolve to the home's runs. No code
+  imports an open document's module, `PisaDocs.…` (400).
+- **Keys and names** belong to the home: an idempotency key and a run name
+  are unique in it, so two tenants can use the same ones. A scope of one
+  editable group names the same keys and runs as in 1.0.0. A snapshot shows
+  its idempotency key only to the scope whose home made it, and a snapshot
+  made without a scope shows none to a scope. A snapshot's `source` keeps
+  the run names its code imported (`import PisaRun.<name>`): its home's
+  names, which don't resolve for a reader through another group.
 - **Search** keeps snapshot hits to the scope (see
   [Snapshots in search](search.md#snapshots-in-search)), and
   `GET /declarations/{name}` with `module=` is `not_found` for a module no
   snapshot of the scope is on. The library's declarations are everyone's,
   and so are description flags: a flag made in a scope carries none, and
   counts in every scope's hits.
+- **Jobs** keep the whole scope they were sent with, read-only groups
+  included, since a worker reads a check's `against` again.
 - **What it doesn't bound.** `/health`, `/openapi.json` and `/environments`
   ignore the scope.
 - **Not built:** fairness between scopes, caps and metrics per scope, and

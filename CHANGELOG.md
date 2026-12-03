@@ -3,6 +3,43 @@
 pisa follows [semantic versioning](https://semver.org). Each release lists
 what changed for those who run pisa and for those who call it.
 
+## [1.1.0]
+
+Scopes of several groups.
+
+- **Scopes of several groups.** `Pisa-Scope: user=a; readonly public=true`:
+  groups separated by `;`, each editable or `readonly`. A request reaches
+  what any group matches, and a read-only group reaches snapshots only. The
+  first editable group is the home, which stamps what a request creates and
+  keys run names and idempotency keys. A scope of one group behaves as in
+  1.0.0.
+  - `PATCH /snapshots/{id}` can set a key of a read-only group, which is
+    how a snapshot is published.
+  - A scope without an editable group creates nothing: a request that would
+    queue a job is a 403 `forbidden`, and `POST /check/batch` reports
+    `forbidden` in each item's `error`.
+  - The Rust client has `Client::with_scope_groups` and re-exports `Scope`.
+    Python's `scope=` and TypeScript's `scope` take a map or the header text.
+- **Behaviour changes.**
+  - A scope's value can no longer contain `;`, which now separates groups.
+    TypeScript's client throws for a `;` or `,` in a value, and for a key
+    that is empty or holds a `;`, `,` or `=`.
+  - Within a scope, a snapshot shows its idempotency key only to the scope
+    that made it. One made without a scope no longer shows its key to a
+    scope.
+- **Upgrading.**
+  - Upgrade servers and workers before any client or gateway sends a scope
+    of several groups.
+  - In 1.0.0 a `;` in a scope's value was inert, and every client accepted
+    it. Anything that builds a scope from values it doesn't control, such
+    as a gateway's `user=<the token's subject>`, must refuse a `;` in them,
+    or give them as a map to a 1.1.0 client, which refuses it, before or
+    with the server's upgrade: 1.1.0 reads `user=x; user=victim` as two
+    editable groups, the second another tenant's.
+  - A job queued by 1.0.0 whose scope has a `;` in a value no longer loads
+    after the upgrade, and what such a scope labelled, with the `;` in the
+    label's value, no scope matches any more.
+
 ## [1.0.0]
 
 The first public release.

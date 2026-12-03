@@ -147,6 +147,9 @@ that have every label given:
   [Replacing a snapshot](#replacing-a-snapshot)). `heads=false`, the
   default, lists every snapshot.
 
+Within a [scope](api.md#scopes) of several groups, the filters apply to each
+group, and a snapshot that two groups reach is listed once.
+
 On PostgreSQL, labels are matched through an index (GIN), so the order of
 the `label`s doesn't matter.
 
@@ -494,7 +497,10 @@ kind, `timeout` included, and `lean` only when the kernel rejected one.
 everything it imports, imports first, in one process that loads their
 imports once, and records each module as it passes. A later run covers only
 new chunks, and a retry resumes where the last one stopped. `verified` and
-`status` belong to modules, so every snapshot of a module shows the result.
+`status` belong to modules, so every snapshot of a module shows the result,
+and every tenant whose snapshots import the module shares it. Through a
+published import (see [Scopes](api.md#scopes)), verifying a snapshot
+re-checks and records another tenant's modules too.
 
 The body is optional, `{"timeout": 60, "again": false}`:
 - `timeout` (default 60) is the seconds each module may take once the

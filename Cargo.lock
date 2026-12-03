@@ -1870,7 +1870,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pisa-beam"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "futures",
  "serde",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-client"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytes",
  "pisa-protocol",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-db"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "deadpool",
  "diesel",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-protocol"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "hex",
  "serde",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-python"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "pisa-client",
  "pyo3",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-repl"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytes",
  "futures",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-router"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-search"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-server"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-snapshots"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "pisa-db",
  "pisa-protocol",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-tests"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "futures",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "pisa-worker"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",

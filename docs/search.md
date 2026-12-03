@@ -334,8 +334,9 @@ lane. `PISA_SEARCH_SNAPSHOTS` (`--snapshots`) is true by default;
   lost. Snapshot declarations are in the library `PisaSnap`, so adding
   `"libraries": ["PisaSnap"]` searches snapshots only.
 - **Request scope.** Within a `Pisa-Scope` (see [Scopes](api.md#scopes)),
-  `"all"` covers the snapshots with the scope's labels, and a label scope
-  needs them too; labels that contradict the scope reach no snapshot.
+  `"all"` covers the heads any group of the scope reaches, and a label scope
+  needs the labels of a group too; labels that contradict a group reach no
+  snapshot through it.
   `GET /declarations/{name}` with `module=` is `not_found` for a module no
   snapshot of the scope is on.
 - **Hits.** A hit's `module` is the snapshot's module, e.g. `PisaSnap.s1f…`,
