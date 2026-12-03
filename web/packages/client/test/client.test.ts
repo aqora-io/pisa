@@ -338,6 +338,35 @@ describe("PisaClient", () => {
     expect(sent[0]?.["pisa-scope"]).toBe("user=42,org=7");
   });
 
+  it("refuses a scope label with a ';' or a ','", () => {
+    const sent: unknown[] = [];
+    const fetch = async () => {
+      sent.push(1);
+      return json({ snapshots: [] });
+    };
+    for (const value of ["a;b", "a,b"]) {
+      expect(() => new PisaClient({ url: "/api/", scope: { user: value }, fetch })).toThrow(/user/);
+    }
+    for (const key of ["a=1;b", "a;b", "a,b", "a=b", ""]) {
+      expect(() => new PisaClient({ url: "/api/", scope: { [key]: "x" }, fetch })).toThrow(`"${key}"`);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it("sends a scope given as the header's text as it is", async () => {
+    const sent: Record<string, string>[] = [];
+    const client = new PisaClient({
+      url: "/api/",
+      scope: "user=a; readonly public=true",
+      fetch: async (_input, init) => {
+        sent.push((init?.headers ?? {}) as Record<string, string>);
+        return json({ snapshots: [] });
+      },
+    });
+    await client.listSnapshots();
+    expect(sent[0]?.["pisa-scope"]).toBe("user=a; readonly public=true");
+  });
+
   it("names each kind of create", async () => {
     const { client, sent } = recording(() => json({ check: {} }));
     await client.createSpec("s", { holes: ["f"], name: "n" });

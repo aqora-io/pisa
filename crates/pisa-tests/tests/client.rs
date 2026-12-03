@@ -1266,6 +1266,21 @@ async fn a_client_sends_its_headers_and_its_scope() {
         assert_eq!(header("authorization"), ["Bearer t0k3n"], "{header_first}");
         assert_eq!(header("pisa-scope"), ["user=a"], "{header_first}");
     }
+    let groups = pisa_client::Scope::parse("user=a; readonly public=true").unwrap();
+    let (url, seen) = scripted(vec![reply("200 OK", "", CHECKED)]).await;
+    let client = Client::new(&url)
+        .unwrap()
+        .with_scope_groups(&groups)
+        .unwrap();
+    client.check("theorem t : 1 = 1 := rfl").await.unwrap();
+    let seen = seen.lock().unwrap()[0].clone();
+    let sent: Vec<_> = seen
+        .headers
+        .iter()
+        .filter(|(k, _)| k == "pisa-scope")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, "user=a; readonly public=true");
     let client = Client::new("http://localhost/").unwrap();
     assert!(client.clone().with_header("a b", "x").is_err());
     assert!(client.with_header("authorization", "a\nb").is_err());

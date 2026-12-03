@@ -307,6 +307,13 @@ def test_a_client_sends_its_headers_and_its_scope():
     with pytest.raises(ValueError):
         Client(url, headers={"a b": "x"})
 
+    url, seen, server = stub([(200, {"content-type": "application/json"}, checked)])
+    try:
+        assert Client(url, scope="user=a; readonly public=true").check("#check Nat")["ok"]
+        assert server.received_headers[0]["pisa-scope"] == "user=a; readonly public=true"
+    finally:
+        server.shutdown()
+
 
 def test_a_gateways_refusal_is_raised_as_its_class_and_not_sent_again():
     json = {"content-type": "application/json"}
@@ -801,3 +808,7 @@ def test_a_client_keeps_to_its_scope(url):
         Client(url, timeout=30, scope={"user": "other"}).get_snapshot(made["id"])
     with pytest.raises(ValueError):
         Client(url, scope={"user": "a,b"})
+    with pytest.raises(ValueError):
+        Client(url, scope={"user": "a;b"})
+    with pytest.raises(ValueError):
+        Client(url, scope="user=a; readonly")

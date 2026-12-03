@@ -70,6 +70,7 @@ pub use pisa_protocol::api::{
     ReviewDeclaration, ReviewOrigin, RunImport, Session, Severity, Snapshot, SnapshotDetail, Sorry,
     State, Superseded, TacticInfo, TermInfo, VerifyFailure, VerifySnapshotResponse,
 };
+pub use pisa_protocol::scope::Scope;
 pub use pisa_protocol::search::{
     DeclarationDetail, Description, Flags, Format, Hit, Query, QueryResult, Resolution,
     SearchHealth, SnapshotScope, Suggestion,
@@ -720,8 +721,16 @@ impl Client {
     /// request creates carries these labels, and what it names or reaches
     /// must, else it is [`ErrorKind::NotFound`]. Run names and idempotency
     /// keys are unique within a scope. An empty scope sends no header.
-    pub fn with_scope(mut self, scope: &BTreeMap<String, String>) -> Result<Self, Error> {
-        let scope = pisa_protocol::scope::Scope::new(scope.clone()).map_err(Error::Invalid)?;
+    pub fn with_scope(self, scope: &BTreeMap<String, String>) -> Result<Self, Error> {
+        let scope = Scope::new(scope.clone()).map_err(Error::Invalid)?;
+        self.with_scope_groups(&scope)
+    }
+
+    /// Sends every request in `scope`, which may hold several groups, some
+    /// read-only (see [`Scope::parse`]). Otherwise as [`Client::with_scope`],
+    /// which is one editable group: it replaces any earlier scope, and an
+    /// empty scope sends no header.
+    pub fn with_scope_groups(mut self, scope: &Scope) -> Result<Self, Error> {
         let mut headers = self.endpoint.headers.clone();
         headers.remove(pisa_protocol::scope::HEADER);
         if !scope.is_empty() {

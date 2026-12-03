@@ -209,12 +209,19 @@ struct Base {
     asynchronous: bool,
 }
 
+/// A client's `scope`: labels, or the `Pisa-Scope` header's text.
+#[derive(FromPyObject)]
+enum ScopeArg {
+    Labels(BTreeMap<String, String>),
+    Header(String),
+}
+
 impl Base {
     fn new(
         url: &str,
         version: Option<String>,
         timeout: u64,
-        scope: Option<BTreeMap<String, String>>,
+        scope: Option<ScopeArg>,
         headers: Option<BTreeMap<String, String>>,
         retry: bool,
         asynchronous: bool,
@@ -229,8 +236,13 @@ impl Base {
             inner = inner.with_version(v);
         }
         if let Some(scope) = scope {
+            let scope = match scope {
+                ScopeArg::Labels(labels) => pisa_client::Scope::new(labels),
+                ScopeArg::Header(header) => pisa_client::Scope::parse(&header),
+            }
+            .map_err(PyValueError::new_err)?;
             inner = inner
-                .with_scope(&scope)
+                .with_scope_groups(&scope)
                 .map_err(|e| PyValueError::new_err(e.to_string()))?;
         }
         for (name, value) in headers.unwrap_or_default() {
@@ -307,7 +319,7 @@ impl Client {
         url: &str,
         version: Option<String>,
         timeout: u64,
-        scope: Option<BTreeMap<String, String>>,
+        scope: Option<ScopeArg>,
         headers: Option<BTreeMap<String, String>>,
         retry: bool,
     ) -> PyResult<PyClassInitializer<Self>> {
@@ -329,7 +341,7 @@ impl AsyncClient {
         url: &str,
         version: Option<String>,
         timeout: u64,
-        scope: Option<BTreeMap<String, String>>,
+        scope: Option<ScopeArg>,
         headers: Option<BTreeMap<String, String>>,
         retry: bool,
     ) -> PyResult<PyClassInitializer<Self>> {

@@ -46,6 +46,10 @@ acceptance has a limit of its own, 600 s a pair, which a call can set
 A client may also take a [scope](api.md#scopes), which it sends with every
 request as the `Pisa-Scope` header: `Client::with_scope` in Rust,
 `Client(url, scope={...})` in Python and `scope` in TypeScript's options.
+Python and TypeScript take the labels as a dict or an object, or the header's
+text for several groups, some read-only: `scope="user=a; readonly public=true"`
+(Rust: `Client::with_scope_groups` with a `Scope`). Python raises `ValueError`
+for a bad one, and TypeScript sends it as it is, for the server to answer 400.
 Runs are read and named by name with `get_run` and `name_run` (`getRun`,
 `nameRun` in TypeScript); see [Naming a run](runs.md#naming-a-run).
 

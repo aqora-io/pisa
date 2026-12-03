@@ -72,8 +72,10 @@ export interface ClientOptions {
   /** Labels every request is scoped to, sent as the `Pisa-Scope` header:
    *  what a request creates carries them, and what it names or reaches must,
    *  else it is `not_found`. Run names and idempotency keys are unique
-   *  within a scope. */
-  scope?: Record<string, string>;
+   *  within a scope. A string is the header's text, sent as it is, for
+   *  several groups: `user=a; readonly public=true` (the server answers 400
+   *  for a bad one). */
+  scope?: Record<string, string> | string;
   /** How requests are sent again (see `RetryPolicy`): `false` sends each
    *  once; by default, or with `true`, the default policy; fields given
    *  change it. */
@@ -340,8 +342,19 @@ export class PisaClient {
     this.retry = retry === false ? undefined : { ...DEFAULT_RETRY, ...(retry === true ? {} : retry) };
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.headers = { ...options.headers };
-    const scope = Object.entries(options.scope ?? {});
-    if (scope.length > 0) this.headers["pisa-scope"] = scope.map(([k, v]) => `${k}=${v}`).join(",");
+    const scope = options.scope ?? {};
+    if (typeof scope === "string") {
+      if (scope !== "") this.headers["pisa-scope"] = scope;
+    } else {
+      const labels = Object.entries(scope);
+      for (const [key, value] of labels) {
+        if (key === "" || /[;,=]/.test(key)) {
+          throw new Error(`the scope's label key "${key}" can't be empty or hold a ";", a "," or a "="`);
+        }
+        if (/[;,]/.test(value)) throw new Error(`the scope's label "${key}" can't hold a ";" or a ","`);
+      }
+      if (labels.length > 0) this.headers["pisa-scope"] = labels.map(([k, v]) => `${k}=${v}`).join(",");
+    }
   }
 
   /** The server's health. A draining server's 503 is returned, not thrown. */

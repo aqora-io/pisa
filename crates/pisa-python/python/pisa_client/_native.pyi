@@ -824,7 +824,7 @@ class Client:
         *,
         version: str | None = None,
         timeout: int = 60,
-        scope: dict[str, str] | None = None,
+        scope: dict[str, str] | str | None = None,
         headers: dict[str, str] | None = None,
         retry: bool = True,
     ) -> None:
@@ -835,7 +835,10 @@ class Client:
         `timeout` is Lean's limit per request in seconds. `scope` sends every
         request in that scope (the `Pisa-Scope` header): what it creates
         carries these labels, and what it names or reaches must, else
-        NotFoundError; run names and keys are unique within a scope.
+        NotFoundError; run names and keys are unique within a scope. It is
+        a dict of labels, or the header's text for several groups, some
+        read-only: `"user=a; readonly public=true"`; a bad one is a
+        ValueError.
         `headers` are sent with every request, such as `authorization` with
         `Bearer <token>` for a gateway in front of the server that asks for
         one; a name or value that can't be a header raises ValueError.
@@ -1391,7 +1394,7 @@ class AsyncClient:
         *,
         version: str | None = None,
         timeout: int = 60,
-        scope: dict[str, str] | None = None,
+        scope: dict[str, str] | str | None = None,
         headers: dict[str, str] | None = None,
         retry: bool = True,
     ) -> None:
@@ -1402,7 +1405,10 @@ class AsyncClient:
         `timeout` is Lean's limit per request in seconds. `scope` sends every
         request in that scope (the `Pisa-Scope` header): what it creates
         carries these labels, and what it names or reaches must, else
-        NotFoundError; run names and keys are unique within a scope.
+        NotFoundError; run names and keys are unique within a scope. It is
+        a dict of labels, or the header's text for several groups, some
+        read-only: `"user=a; readonly public=true"`; a bad one is a
+        ValueError.
         `headers` are sent with every request, such as `authorization` with
         `Bearer <token>` for a gateway in front of the server that asks for
         one; a name or value that can't be a header raises ValueError.
