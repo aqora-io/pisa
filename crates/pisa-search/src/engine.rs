@@ -4,7 +4,7 @@
 //! label scopes to modules first, then folds deprecated aliases and
 //! `to_additive` pairs and renders the hits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -394,13 +394,9 @@ impl Engine {
         lanes: Lanes,
         dense: &[Option<String>],
     ) -> Result<Vec<QueryResult>, SearchError> {
-        let queries: Vec<Query> = (queries.iter())
-            .map(|q| Query {
-                snapshots: in_request_scope(&q.snapshots),
-                ..q.clone()
-            })
+        let reached: Vec<Reached> = (queries.iter())
+            .map(|q| in_request_scope(&q.snapshots))
             .collect();
-        let queries = queries.as_slice();
         let mut parsed: Vec<Parsed> = queries.iter().map(parse).collect();
         for (p, text) in parsed.iter_mut().zip(dense) {
             if let Some(text) = text {
@@ -429,7 +425,7 @@ impl Engine {
             }
         }
         let vectors = self.embed(queries, &parsed, lanes).await;
-        let modules = self.scopes(queries).await?;
+        let modules = self.scopes(&reached).await?;
         let mut searches = Vec::new();
         let mut owners = Vec::new();
         for (i, q) in queries.iter().enumerate() {
@@ -460,7 +456,14 @@ impl Engine {
                 }
                 None => None,
             };
-            if let Some(body) = self.request(q, &parsed[i], vector, modules[i].as_deref(), lanes) {
+            if let Some(body) = self.request(
+                q,
+                &reached[i],
+                &parsed[i],
+                vector,
+                modules[i].as_deref(),
+                lanes,
+            ) {
                 searches.push(body);
                 owners.push(i);
             }
@@ -495,7 +498,7 @@ impl Engine {
             c.truncate(q.limit.min(self.max_limit));
             picked.push(c);
         }
-        let entries = self.hit_entries(queries, &picked).await?;
+        let entries = self.hit_entries(&reached, &picked).await?;
         let keys: Vec<(String, String)> = picked.iter().flatten().filter_map(flag_key).collect();
         let flagged = match self.flag_counts(&keys).await {
             Ok(counts) => counts,
@@ -684,14 +687,12 @@ impl Engine {
     }
 
     /// The modules of each label scope's heads, from the entries collection.
-    async fn scopes(&self, queries: &[Query]) -> Result<Vec<Option<Vec<String>>>, SearchError> {
-        let lookups = queries.iter().map(|q| async move {
-            let SnapshotScope::Labels(labels) = &q.snapshots else {
+    async fn scopes(&self, reached: &[Reached]) -> Result<Vec<Option<Vec<String>>>, SearchError> {
+        let lookups = reached.iter().map(|r| async move {
+            let Reached::AnyOf(sets) = r else {
                 return Ok(None);
             };
-            let mut must = vec![is("head", true)];
-            must.extend(labels.iter().map(|(k, v)| is("labels", format!("{k}={v}"))));
-            let filter = and(must);
+            let filter = and(vec![is("head", true), any_labels(sets)]);
             let modules = self
                 .q
                 .facet(&self.entries, "module_id", filter, MAX_SCOPE_MODULES + 1)
@@ -708,15 +709,15 @@ impl Engine {
     }
 
     /// The declarations a query may see: its scope, libraries and kinds.
-    fn filter(&self, q: &Query, modules: Option<&[String]>) -> Value {
+    fn filter(&self, q: &Query, reached: &Reached, modules: Option<&[String]>) -> Value {
         let base = and(vec![is("source", "base")]);
-        let scope = match &q.snapshots {
-            SnapshotScope::None => base,
-            SnapshotScope::All => json!({"should": [
+        let scope = match reached {
+            Reached::None => base,
+            Reached::All => json!({"should": [
                 base,
                 and(vec![is("source", "snapshot"), is("has_heads", true)]),
             ]}),
-            SnapshotScope::Labels(_) => match modules {
+            Reached::AnyOf(_) => match modules {
                 Some(ms) if !ms.is_empty() => json!({"should": [
                     base,
                     and(vec![any("module_id", ms)]),
@@ -738,14 +739,15 @@ impl Engine {
     fn request(
         &self,
         q: &Query,
+        reached: &Reached,
         p: &Parsed,
         vector: Option<&[f32]>,
         modules: Option<&[String]>,
         lanes: Lanes,
     ) -> Option<Value> {
         let w = &self.weights;
-        let scope = self.filter(q, modules);
-        let visible = json!({"must": [scope.clone()], "must_not": hidden(q)});
+        let scope = self.filter(q, reached, modules);
+        let visible = json!({"must": [scope.clone()], "must_not": hidden(q, reached)});
         let mut prefetch = Vec::new();
         let mut weights = Vec::new();
         let mut lane = |query: Value, using: &str, weight: f64| {
@@ -958,7 +960,7 @@ impl Engine {
     /// modules, newest first. Without a snapshot version there are none.
     async fn hit_entries(
         &self,
-        queries: &[Query],
+        reached: &[Reached],
         picked: &[Vec<Scored>],
     ) -> anyhow::Result<HashMap<(usize, String), Vec<String>>> {
         let Some(version) = self.snapshots.as_deref() else {
@@ -973,8 +975,8 @@ impl Engine {
                     continue;
                 }
                 let mut must = vec![is("module_id", m.as_str()), is("head", true)];
-                if let SnapshotScope::Labels(labels) = &queries[i].snapshots {
-                    must.extend(labels.iter().map(|(k, v)| is("labels", format!("{k}={v}"))));
+                if let Reached::AnyOf(sets) = &reached[i] {
+                    must.push(any_labels(sets));
                 }
                 searches.push(json!({
                     "query": {"order_by": {"key": "created", "direction": "desc"}},
@@ -1017,12 +1019,10 @@ impl Engine {
         names: &[String],
         snapshots: &SnapshotScope,
     ) -> Result<Vec<Resolution>, SearchError> {
-        let q = Query {
-            snapshots: in_request_scope(snapshots),
-            ..Default::default()
-        };
-        let modules = self.scopes(std::slice::from_ref(&q)).await?;
-        let base = self.filter(&q, modules[0].as_deref());
+        let q = Query::default();
+        let reached = in_request_scope(snapshots);
+        let modules = self.scopes(std::slice::from_ref(&reached)).await?;
+        let base = self.filter(&q, &reached, modules[0].as_deref());
         let fields = json!([
             "name",
             "kind",
@@ -1121,14 +1121,9 @@ impl Engine {
         // Within a scope, only a module with a head in it.
         let scope = pisa_db::scope::current();
         let module = match module.filter(|_| self.snapshots.is_some()) {
-            // A scope with groups and no home reaches no snapshot yet.
-            Some(_) if !scope.is_empty() && scope.home().is_none() => None,
             Some(m) if !scope.is_empty() => {
-                let q = Query {
-                    snapshots: SnapshotScope::Labels(scope.home().cloned().unwrap_or_default()),
-                    ..Default::default()
-                };
-                let modules = self.scopes(std::slice::from_ref(&q)).await?;
+                let reached = in_request_scope(&SnapshotScope::All);
+                let modules = self.scopes(std::slice::from_ref(&reached)).await?;
                 let wanted = snapshot_module_id(m);
                 (modules.into_iter().flatten().flatten())
                     .any(|id| Some(&id) == wanted.as_ref())
@@ -1684,27 +1679,62 @@ pub fn render(n: usize, d: &StoredDecl, summary: Option<&str>, flags: &Flags) ->
     out
 }
 
+/// The snapshots a query reaches within the request's scope.
+#[derive(Debug, PartialEq)]
+enum Reached {
+    None,
+    All,
+    /// Those whose labels include all of any one of these sets.
+    AnyOf(Vec<BTreeMap<String, String>>),
+}
+
 /// `snapshots` within the request's scope (see `pisa_db::scope`): every
-/// snapshot becomes those with the scope's labels, labels are ANDed with
-/// them, and labels that contradict them reach no snapshot.
-fn in_request_scope(snapshots: &SnapshotScope) -> SnapshotScope {
+/// snapshot becomes those that any group reaches, labels are ANDed with
+/// each group's, and a group whose labels they contradict reaches none.
+fn in_request_scope(snapshots: &SnapshotScope) -> Reached {
     let scope = pisa_db::scope::current();
     if scope.is_empty() {
-        return snapshots.clone();
+        return match snapshots {
+            SnapshotScope::None => Reached::None,
+            SnapshotScope::All => Reached::All,
+            SnapshotScope::Labels(labels) => Reached::AnyOf(vec![labels.clone()]),
+        };
     }
-    match snapshots {
-        SnapshotScope::None => SnapshotScope::None,
-        // A scope with groups and no home reaches no snapshot yet.
-        _ if scope.home().is_none() => SnapshotScope::None,
-        SnapshotScope::All => SnapshotScope::Labels(scope.home().cloned().unwrap_or_default()),
-        SnapshotScope::Labels(labels) => {
-            let mut labels = labels.clone();
-            match scope.merge_into(&mut labels) {
-                Ok(()) => SnapshotScope::Labels(labels),
-                Err(_) => SnapshotScope::None,
+    let asked = match snapshots {
+        SnapshotScope::None => return Reached::None,
+        SnapshotScope::All => BTreeMap::new(),
+        SnapshotScope::Labels(labels) => labels.clone(),
+    };
+    let sets: Vec<_> = (scope.groups().iter())
+        .filter_map(|g| {
+            let mut set = g.labels().clone();
+            for (k, v) in &asked {
+                if set
+                    .insert(k.clone(), v.clone())
+                    .is_some_and(|old| old != *v)
+                {
+                    return None;
+                }
             }
-        }
+            Some(set)
+        })
+        .collect();
+    if sets.is_empty() {
+        Reached::None
+    } else {
+        Reached::AnyOf(sets)
     }
+}
+
+/// Entries whose labels include every pair of any one of `sets`.
+fn any_labels(sets: &[BTreeMap<String, String>]) -> Value {
+    let sets = sets.iter().map(|labels| {
+        and(labels
+            .iter()
+            .map(|(k, v)| is("labels", format!("{k}={v}")))
+            .collect())
+    });
+    json!({"should": sets.collect::<Vec<_>>()})
 }
 
 /// The id in a snapshot module's name, `PisaSnap.s<id>`.
@@ -1715,9 +1745,12 @@ fn snapshot_module_id(module: &str) -> Option<String> {
 /// What a query's hits leave out: hidden points, and those that use `sorry`
 /// unless the query includes them, which by default it does only with
 /// snapshots in scope.
-fn hidden(q: &Query) -> Vec<Value> {
+fn hidden(q: &Query, reached: &Reached) -> Vec<Value> {
     let mut hidden = vec![is("hidden", true)];
-    if !q.include_sorried.unwrap_or(!q.snapshots.is_none()) {
+    if !q
+        .include_sorried
+        .unwrap_or(!matches!(reached, Reached::None))
+    {
         hidden.push(is("uses_sorry", true));
     }
     hidden
@@ -1749,40 +1782,65 @@ mod tests {
         };
         let all = SnapshotScope::All;
         let run = SnapshotScope::Labels(labels(&[("run", "1")]));
-        assert_eq!(in_request_scope(&all), all);
-        within(Scope::parse("user=a").unwrap(), async {
+        assert_eq!(in_request_scope(&all), Reached::All);
+        assert_eq!(
+            in_request_scope(&run),
+            Reached::AnyOf(vec![labels(&[("run", "1")])])
+        );
+        let scope = Scope::parse("user=a; readonly public=true").unwrap();
+        within(scope, async {
             assert_eq!(
                 in_request_scope(&all),
-                SnapshotScope::Labels(labels(&[("user", "a")]))
+                Reached::AnyOf(vec![
+                    labels(&[("user", "a")]),
+                    labels(&[("public", "true")])
+                ])
             );
             assert_eq!(
                 in_request_scope(&run),
-                SnapshotScope::Labels(labels(&[("run", "1"), ("user", "a")]))
+                Reached::AnyOf(vec![
+                    labels(&[("run", "1"), ("user", "a")]),
+                    labels(&[("public", "true"), ("run", "1")]),
+                ])
             );
             let other = SnapshotScope::Labels(labels(&[("user", "b")]));
-            assert_eq!(in_request_scope(&other), SnapshotScope::None);
-            assert_eq!(in_request_scope(&SnapshotScope::None), SnapshotScope::None);
+            assert_eq!(
+                in_request_scope(&other),
+                Reached::AnyOf(vec![labels(&[("public", "true"), ("user", "b")])])
+            );
+            let contradicting =
+                SnapshotScope::Labels(labels(&[("user", "b"), ("public", "false")]));
+            assert_eq!(in_request_scope(&contradicting), Reached::None);
+            assert_eq!(in_request_scope(&SnapshotScope::None), Reached::None);
         })
         .await;
     }
 
     #[test]
     fn sorried_declarations_show_when_searching_snapshots() {
-        let sorried_hidden = |q: Query| hidden(&q).contains(&is("uses_sorry", true));
-        assert!(sorried_hidden(Query::default()));
-        let in_snapshots = Query {
-            snapshots: SnapshotScope::All,
-            ..Default::default()
-        };
-        assert!(!sorried_hidden(in_snapshots.clone()));
-        assert!(sorried_hidden(Query {
-            include_sorried: Some(false),
-            ..in_snapshots
-        }));
-        assert!(!sorried_hidden(Query {
-            include_sorried: Some(true),
-            ..Default::default()
-        }));
+        let sorried_hidden =
+            |q: Query, r: Reached| hidden(&q, &r).contains(&is("uses_sorry", true));
+        assert!(sorried_hidden(Query::default(), Reached::None));
+        let in_snapshots = Query::default();
+        assert!(!sorried_hidden(in_snapshots.clone(), Reached::All));
+        assert!(!sorried_hidden(
+            in_snapshots.clone(),
+            Reached::AnyOf(vec![Default::default()])
+        ));
+        assert!(sorried_hidden(
+            Query {
+                include_sorried: Some(false),
+                ..in_snapshots
+            },
+            Reached::All
+        ));
+        assert!(!sorried_hidden(
+            Query {
+                include_sorried: Some(true),
+                ..Default::default()
+            },
+            Reached::None
+        ));
     }
 
     fn documented(doc: &str) -> StoredDecl {

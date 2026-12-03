@@ -694,6 +694,58 @@ async fn snapshot_names_resolve_by_scope() {
     s.done(e).await;
 }
 
+/// Within a scope with a read-only group, search, resolve and detail reach
+/// what the group's labels reach, next to what the editable one does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_group_is_searched_too() {
+    use pisa_db::scope::{Scope, within};
+    let Some(mut s) = setup().await else { return };
+    let halving = vec![snapshot_decl(
+        "halve_eq",
+        "halve_eq (n : ℕ) : halve (2 * n) = n",
+        "Halving undoes doubling.",
+    )];
+    // A scope reaches a module by its id, which is 32 hexadecimal digits.
+    let (public, private) = ("b".repeat(32), "c".repeat(32));
+    let labels = [("user", "b"), ("public", "true")];
+    create(&s.catalog, &public, doubling(), &labels).await;
+    create(&s.catalog, &private, halving, &labels[..1]).await;
+    let e = s.engine().await;
+    s.index(&e, false);
+    let by_name = |name: &str| Query {
+        name: Some(name.into()),
+        snapshots: SnapshotScope::All,
+        ..Default::default()
+    };
+    // Both are indexed, whoever asks.
+    for name in ["double_eq", "halve_eq"] {
+        until(&e, by_name(name), |hits| has(hits, name)).await;
+    }
+    let module = format!("PisaSnap.s{public}");
+    let names = ["double_eq".to_string(), "halve_eq".to_string()];
+    let reach = async |e: &Engine| {
+        let hits = search(e, by_name("double_eq")).await;
+        let private = search(e, by_name("halve_eq")).await;
+        let r = e.resolve(&names, &SnapshotScope::All).await.unwrap();
+        let d = e.detail("double_eq", Some(&module)).await.unwrap();
+        (
+            has(&hits, "double_eq"),
+            has(&private, "halve_eq"),
+            r[0].exists,
+            r[1].exists,
+            d.is_some_and(|d| d.module == module),
+        )
+    };
+    let with_public = within(
+        Scope::parse("user=a; readonly public=true").unwrap(),
+        reach(&e),
+    );
+    assert_eq!(with_public.await, (true, false, true, false, true));
+    let own_only = within(Scope::parse("user=a").unwrap(), reach(&e));
+    assert_eq!(own_only.await, (false, false, false, false, false));
+    s.done(e).await;
+}
+
 /// A hit has its own declaration's status: a proved theorem next to a
 /// `sorry` reads `proved`.
 #[tokio::test(flavor = "multi_thread")]
