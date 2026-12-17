@@ -1,19 +1,21 @@
 //! What the Qdrant collections hold: a point per declaration, of the bundle
-//! or of a snapshot module, in `pisa-<env_id>`; a point per snapshot entry in
-//! `pisa-<env_id>-entries`; and the loaded bundle's manifest.
+//! or of a snapshot module, and a point per reference, in `pisa-<env_id>`; a
+//! point per snapshot entry in `pisa-<env_id>-entries`; and the loaded
+//! bundle's manifest.
 
 use std::collections::BTreeMap;
 
 use pisa_protocol::api::ProofStatus;
-use pisa_protocol::search::Informal;
+use pisa_protocol::search::{Informal, Reference};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::corpus::{is_generated, is_tooling};
 use crate::encode::{self, Sparse};
-use crate::index::StoredDecl;
+use crate::index::{StoredDecl, name_text};
 use crate::qdrant::uuid;
+use crate::text::tokens;
 
 /// The declarations collection of `env_id`.
 pub fn collection(env_id: &str) -> String {
@@ -49,12 +51,20 @@ pub fn entry_id(e: &str) -> String {
     id(&["entry", e])
 }
 
+/// The point of `library`'s reference `r`.
+pub fn reference_id(library: &str, r: &str) -> String {
+    id(&["ref", library, r])
+}
+
+/// The `source` and the `kind` of a reference's point.
+pub const REFERENCE: &str = "reference";
+
 /// What a declaration's point carries besides its vectors. Every field has
 /// a default, so a request for some of them reads as one.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PointPayload {
-    /// `base` or `snapshot`.
+    /// `base`, `snapshot` or `reference`.
     pub source: String,
     pub name: String,
     pub name_lower: String,
@@ -187,6 +197,59 @@ pub fn point(
     json!({"id": id, "vector": vector, "payload": payload})
 }
 
+/// The point of `library`'s reference `r`: a declaration's payload, with its
+/// id as the name and its title and summary as the description; its words
+/// in the lexical vector, the id and the names as a declaration's name is;
+/// their trigrams; and `dense` if it has one.
+pub fn reference_point(
+    library: &str,
+    r: &Reference,
+    dense: Option<&[f32]>,
+    field_stats: &BTreeMap<String, f32>,
+) -> Value {
+    let payload = PointPayload {
+        source: REFERENCE.to_string(),
+        name: r.id.clone(),
+        kind: REFERENCE.to_string(),
+        library: library.to_string(),
+        informal: Some(Informal {
+            informal_name: r.title.clone(),
+            statement_nl: r.summary.clone(),
+            source: library.to_string(),
+            ..Default::default()
+        }),
+        source_url: r.url.clone(),
+        // As a snapshot declaration's.
+        pagerank: 1.0,
+        rev: Some(r.rev.clone()),
+        ..Default::default()
+    };
+    let names: Vec<&str> = std::iter::once(&r.id)
+        .chain(&r.names)
+        .map(String::as_str)
+        .collect();
+    let named: Vec<String> = names.iter().map(|n| name_text(n)).collect();
+    let texts = [
+        ("name", named.join(" ")),
+        ("informal", tokens(&r.title).join(" ")),
+        ("statement", tokens(&r.summary).join(" ")),
+    ];
+    let mut vector = serde_json::Map::new();
+    if let Some(v) = dense {
+        vector.insert("dense".into(), json!(v));
+    }
+    let sparse: [(&str, Sparse); 2] = [
+        ("lexical", encode::lexical_texts(texts, field_stats)),
+        ("trigrams", encode::trigrams(&names.join(" "))),
+    ];
+    for (name, v) in sparse {
+        if !v.is_empty() {
+            vector.insert(name.into(), json!(v));
+        }
+    }
+    json!({"id": reference_id(library, &r.id), "vector": vector, "payload": payload})
+}
+
 /// The declarations collection: one shard, as IDF is per shard.
 pub fn collection_config(replication: u32) -> Value {
     let sparse = json!({"modifier": "idf"});
@@ -283,6 +346,8 @@ mod tests {
         assert_eq!(base_id("Nat.add_comm"), base_id("Nat.add_comm"));
         assert_ne!(base_id("x"), snapshot_id("m", "x"));
         assert_ne!(snapshot_id("m", "x"), snapshot_id("n", "x"));
+        assert_ne!(reference_id("m", "x"), snapshot_id("m", "x"));
+        assert_ne!(reference_id("m", "x"), reference_id("n", "x"));
         assert_eq!(base_id("x").len(), 36);
     }
 
@@ -313,5 +378,46 @@ mod tests {
         let v = point(base_id(&t.name), &p, &t, None, &BTreeMap::new());
         assert_eq!(v["vector"]["concl"]["indices"].as_array().unwrap().len(), 2);
         assert!(collection_config(1)["sparse_vectors"]["concl"].is_object());
+    }
+
+    #[test]
+    fn a_references_point_is_found_by_its_words_and_names() {
+        let r = Reference {
+            id: "000062".into(),
+            rev: "3".into(),
+            title: "Sharp right theorem".into(),
+            summary: "The bound is attained.".into(),
+            names: vec!["Palomar.sharp_right".into()],
+            url: Some("https://registry.test/000062".into()),
+        };
+        let v = reference_point("palomar", &r, Some(&[1.0]), &BTreeMap::new());
+        assert_eq!(v["id"], reference_id("palomar", "000062"));
+        let p: PointPayload = serde_json::from_value(v["payload"].clone()).unwrap();
+        assert_eq!(
+            (p.source.as_str(), p.kind.as_str(), p.library.as_str()),
+            ("reference", "reference", "palomar")
+        );
+        assert_eq!((p.name.as_str(), p.rev.as_deref()), ("000062", Some("3")));
+        assert_eq!(p.source_url, r.url);
+        let informal = p.informal.unwrap();
+        assert_eq!(informal.informal_name, "Sharp right theorem");
+        assert_eq!(informal.statement_nl, "The bound is attained.");
+        assert_eq!(v["vector"]["dense"], json!([1.0]));
+        let lexical: Sparse = serde_json::from_value(v["vector"]["lexical"].clone()).unwrap();
+        for (field, term) in [
+            ("name", "000062"),
+            ("name", "sharp"),
+            ("name", "palomar.sharp_right"),
+            ("informal", "theorem"),
+            ("statement", "bound"),
+        ] {
+            let i = encode::token(field, term);
+            assert!(lexical.indices.contains(&i), "{field}:{term}");
+        }
+        let trigrams: Sparse = serde_json::from_value(v["vector"]["trigrams"].clone()).unwrap();
+        for part in ["sha", "000"] {
+            assert!(trigrams.indices.contains(&encode::token("tri", part)));
+        }
+        assert!(v["vector"].get("consts").is_none() && v["vector"].get("concl").is_none());
     }
 }

@@ -54,6 +54,25 @@ pub fn document_view(d: &Decl, informal: Option<&pisa_protocol::search::Informal
     s.chars().take(VIEW_CHARS).collect()
 }
 
+/// The text a reference is embedded as: its title and summary, then the
+/// names it is about, in at most [`VIEW_CHARS`] characters. The words are
+/// cut so that the names fit.
+pub fn reference_view(r: &pisa_protocol::search::Reference) -> String {
+    let mut words = r.title.clone();
+    if !r.summary.is_empty() {
+        words.push('\n');
+        words.push_str(&r.summary);
+    }
+    let mut names = r.names.join("\n");
+    if !names.is_empty() {
+        names.insert(0, '\n');
+    }
+    let room = VIEW_CHARS.saturating_sub(names.chars().count());
+    let mut s: String = words.chars().take(room).collect();
+    s.push_str(&names);
+    s.chars().take(VIEW_CHARS).collect()
+}
+
 pub fn text_hash(model: &str, text: &str) -> [u8; 16] {
     let mut h = Sha256::new();
     h.update(model.as_bytes());
@@ -637,6 +656,27 @@ mod tests {
         let view = document_view(&decl(&signature), Some(&described("short")));
         assert_eq!(view.chars().count(), 2000);
         assert!(view.starts_with("theorem t\nz"), "{view}");
+    }
+
+    #[test]
+    fn a_references_view_keeps_its_names_and_cuts_its_words() {
+        let reference = |summary: &str, names: &[&str]| pisa_protocol::search::Reference {
+            title: "A title".into(),
+            summary: summary.into(),
+            names: names.iter().map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(reference_view(&reference("", &[])), "A title");
+        assert_eq!(
+            reference_view(&reference("What it states.", &["A.b", "A.c"])),
+            "A title\nWhat it states.\nA.b\nA.c"
+        );
+        let view = reference_view(&reference(&"y".repeat(3000), &["A.b"]));
+        assert_eq!(view.chars().count(), 2000);
+        assert!(
+            view.starts_with("A title\ny") && view.ends_with("y\nA.b"),
+            "{view}"
+        );
     }
 
     fn unit(xs: &[f32]) -> Vec<f32> {

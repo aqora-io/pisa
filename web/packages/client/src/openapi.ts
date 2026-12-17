@@ -232,6 +232,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/references/{library}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A library's references
+         * @description The `id` and `rev` of each reference kept for the library, by `id`, for whoever pushes them to compare with what it has. None for a library that has none.
+         */
+        get: operations["listReferences"];
+        /**
+         * Keep references
+         * @description Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.
+         */
+        put: operations["putReferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/references/{library}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget a reference
+         * @description Search finds it no more. One that isn't kept is gone already. A 403 within a scope, as for `PUT /references/{library}`.
+         */
+        delete: operations["deleteReference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resolve": {
         parameters: {
             query?: never;
@@ -2534,6 +2578,10 @@ export interface components {
          * @enum {string}
          */
         ProofStatus: "proved" | "conditional" | "sorry" | "rejected";
+        PutReferencesRequest: {
+            /** @description At most 64, each with an `id`, a `rev` and a `title`. */
+            references: components["schemas"]["Reference"][];
+        };
         /**
          * @description One search. Fill as many fields as you can: each feeds different lanes,
          *     and more fields mean better fusion. A formula in `latex`, `pattern` or
@@ -2829,6 +2877,34 @@ export interface components {
         RebuildSuperseded: {
             by: string;
             snapshot_id: string;
+        };
+        /**
+         * @description Something search finds that pisa hasn't compiled, such as an entry of a
+         *     registry of formalized results. It is its pusher's word: pisa checks
+         *     nothing about it.
+         */
+        Reference: {
+            /** @description What names it in its library, e.g. `000062`. */
+            id: string;
+            /** @description The Lean declarations it is about, by their full names. */
+            names?: string[];
+            /** @description What tells one state of it from another, e.g. its version. */
+            rev: string;
+            /** @description What it states, in words. */
+            summary?: string;
+            /** @description What it is called, in words. */
+            title: string;
+            /** @description Where to read it. */
+            url?: string;
+        };
+        /** @description A reference pisa has, and in which state. */
+        ReferenceRev: {
+            id: string;
+            rev: string;
+        };
+        ReferencesResponse: {
+            /** @description The library's references, by `id`. */
+            references: components["schemas"]["ReferenceRev"][];
         };
         /**
          * @description Why a create kept nothing, by what to do next. Code with `sorry` is
@@ -3529,6 +3605,7 @@ export type Pos = components['schemas']['Pos'];
 export type ProbeAt = components['schemas']['ProbeAt'];
 export type ProbeResult = components['schemas']['ProbeResult'];
 export type ProofStatus = components['schemas']['ProofStatus'];
+export type PutReferencesRequest = components['schemas']['PutReferencesRequest'];
 export type Query = components['schemas']['Query'];
 export type QueryResult = components['schemas']['QueryResult'];
 export type RebuildCreated = components['schemas']['RebuildCreated'];
@@ -3540,6 +3617,9 @@ export type RebuildSkipped = components['schemas']['RebuildSkipped'];
 export type RebuildSnapshotsRequest = components['schemas']['RebuildSnapshotsRequest'];
 export type RebuildSnapshotsResponse = components['schemas']['RebuildSnapshotsResponse'];
 export type RebuildSuperseded = components['schemas']['RebuildSuperseded'];
+export type Reference = components['schemas']['Reference'];
+export type ReferenceRev = components['schemas']['ReferenceRev'];
+export type ReferencesResponse = components['schemas']['ReferencesResponse'];
 export type Refusal = components['schemas']['Refusal'];
 export type Refutation = components['schemas']['Refutation'];
 export type Refutes = components['schemas']['Refutes'];
@@ -4744,6 +4824,305 @@ export interface operations {
             };
             /** @description `bad_request`: the request breaks the API's rules. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `not_found`: an unknown or expired job, state, session, snapshot or
+             *     declaration.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a
+             *     limit was hit.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `capacity`: no worker took the job in time; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `internal`. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `unavailable`: e.g. search isn't ready; `worker_lost`: the job was
+             *     lost, and `resend_safe` says whether to send it again; retry later.
+             */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listReferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing. */
+                "Pisa-Scope"?: string;
+            };
+            path: {
+                /** @description The references' library */
+                library: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The references */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencesResponse"];
+                };
+            };
+            /** @description `bad_request`: the request breaks the API's rules. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `not_found`: an unknown or expired job, state, session, snapshot or
+             *     declaration.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a
+             *     limit was hit.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `capacity`: no worker took the job in time; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `internal`. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `unavailable`: e.g. search isn't ready; `worker_lost`: the job was
+             *     lost, and `resend_safe` says whether to send it again; retry later.
+             */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putReferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing. */
+                "Pisa-Scope"?: string;
+            };
+            path: {
+                /** @description The references' library, e.g. `palomar` */
+                library: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutReferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Kept and indexed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `bad_request`: the request breaks the API's rules. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `forbidden`: the request has a scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `not_found`: an unknown or expired job, state, session, snapshot or
+             *     declaration.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a
+             *     limit was hit.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `capacity`: no worker took the job in time; retry later. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `internal`. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description `unavailable`: e.g. search isn't ready; `worker_lost`: the job was
+             *     lost, and `resend_safe` says whether to send it again; retry later.
+             */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteReference: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing. */
+                "Pisa-Scope"?: string;
+            };
+            path: {
+                /** @description The references' library */
+                library: string;
+                /** @description The reference's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `bad_request`: the request breaks the API's rules. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `forbidden`: the request has a scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

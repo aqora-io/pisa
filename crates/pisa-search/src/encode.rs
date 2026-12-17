@@ -157,8 +157,17 @@ pub fn field_stats(decls: &[StoredDecl]) -> BTreeMap<String, f32> {
 /// A declaration's lexical vector: BM25's term-frequency part for each
 /// (field, term), with the averages `stats`.
 pub fn lexical_doc(d: &StoredDecl, stats: &BTreeMap<String, f32>) -> Sparse {
+    lexical_texts(field_texts(d), stats)
+}
+
+/// [`lexical_doc`], of what has these fields' texts.
+pub fn lexical_texts(
+    texts: impl IntoIterator<Item = (&'static str, String)>,
+    stats: &BTreeMap<String, f32>,
+) -> Sparse {
     let mut map = BTreeMap::new();
-    for (field, terms) in field_terms(d) {
+    for (field, text) in texts {
+        let terms = analyze(analyzer(field), &text);
         let len = terms.len() as f32;
         // A field no bundle declaration has, e.g. descriptions in a bundle
         // without them, counts as of average length.

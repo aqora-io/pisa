@@ -63,7 +63,8 @@ pub async fn start_on(cfg: ServerConfig, db: Db) -> anyhow::Result<Server> {
             None => health
                 .route("/search", any(no_search))
                 .route("/resolve", any(no_search))
-                .route("/declarations/{*name}", any(no_search)),
+                .route("/declarations/{*name}", any(no_search))
+                .route("/references/{*rest}", any(no_search)),
         }
     };
     let running = pisa_router::start_with(cfg.router, versions, db, extra).await?;

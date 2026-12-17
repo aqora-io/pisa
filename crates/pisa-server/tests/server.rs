@@ -113,6 +113,7 @@ async fn without_qdrant_there_is_no_search() {
             json!({"reason": "wrong"}),
         )
         .await,
+        get(&url("/references/palomar")).await,
     ];
     for (status, body) in searches {
         assert_eq!(status, 404, "{body}");

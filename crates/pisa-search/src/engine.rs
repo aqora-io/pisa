@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use lru::LruCache;
 use pisa_db::description_flags::DescriptionFlags;
+use pisa_db::references::References;
 use pisa_protocol::api::SnapshotId;
 use pisa_protocol::labels::check_labels;
 use pisa_protocol::search::{
@@ -172,6 +173,9 @@ pub struct Engine {
     pub leader: Arc<AtomicBool>,
     /// Readers' flags on descriptions, which hits count, if kept.
     pub description_flags: Option<DescriptionFlags>,
+    /// What search finds that pisa hasn't compiled, as it was pushed, if
+    /// kept (see [`crate::references`]).
+    pub references: Option<References>,
     /// Query vectors by text, and the texts being embedded: the most recently
     /// used [`QUERY_VECTORS`], or all of them while evaluating many weightings.
     pub cache: Arc<Mutex<LruCache<String, Slot>>>,
@@ -315,6 +319,7 @@ impl Engine {
             snapshots: None,
             leader: Arc::default(),
             description_flags: None,
+            references: None,
             cache: Arc::new(Mutex::new(LruCache::new(QUERY_VECTORS))),
             embed_wait: EMBED_WAIT,
             max_limit: MAX_LIMIT,

@@ -109,7 +109,9 @@ pub enum ErrorKind {
     /// this, as it has no authentication.
     Unauthorized,
     /// A gateway in front of the server knows who sent the request, and
-    /// refuses it. pisa itself never answers this.
+    /// refuses it. pisa itself answers this to what the request's scope may
+    /// not do: queue a job without an editable group, or change search's
+    /// references.
     Forbidden,
 }
 

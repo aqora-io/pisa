@@ -8,13 +8,15 @@ use std::time::Duration;
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use pisa_db::description_flags::DescriptionFlags;
+use pisa_db::references::References;
 use pisa_protocol::api::{ApiErrors, Error, ErrorKind, ErrorResponse};
 use pisa_protocol::search::{
-    FlagDescriptionRequest, FlagDescriptionResponse, GetDeclarationResponse, ResolveRequest,
-    ResolveResponse, SearchHealth, SearchRequest, SearchResponse, SnapshotScope,
+    FlagDescriptionRequest, FlagDescriptionResponse, GetDeclarationResponse, PutReferencesRequest,
+    ReferencesResponse, ResolveRequest, ResolveResponse, SearchHealth, SearchRequest,
+    SearchResponse, SnapshotScope,
 };
 use pisa_protocol::version::Versions;
 use serde::Deserialize;
@@ -24,13 +26,13 @@ use utoipa::IntoParams;
 
 use crate::dense::Embedder;
 use crate::engine::Lanes;
-use crate::engine::{Engine, SearchError};
+use crate::engine::{Engine, SNAPSHOT_LIBRARY, SearchError};
 use crate::informal_store::description_hash;
 use crate::llm::Llm;
 use crate::qdrant::Qdrant;
 use crate::query_describer::QueryDescriber;
 use crate::symbols::{self, Symbols};
-use crate::{indexer, informalize};
+use crate::{indexer, informalize, references};
 
 /// Most queries or names one request may carry.
 const MAX_BATCH: usize = 64;
@@ -115,10 +117,11 @@ pub struct Search {
 }
 
 impl Search {
-    /// Starts search as `args` say, with the snapshots and description flags
-    /// in `db`, resolving requests' versions through `versions`; `None` if
-    /// `args` name no Qdrant. Bad settings are errors now; Qdrant being down,
-    /// or the bundle not loaded yet, only delays search.
+    /// Starts search as `args` say, with the snapshots, description flags
+    /// and references in `db`, resolving requests' versions through
+    /// `versions`; `None` if `args` name no Qdrant. Bad settings are errors
+    /// now; Qdrant being down, or the bundle not loaded yet, only delays
+    /// search.
     pub async fn start(
         args: SearchArgs,
         db: pisa_db::db::Db,
@@ -168,6 +171,7 @@ impl Search {
         };
         let query_describe_model = query_describer.as_ref().map(|d| d.model().to_string());
         let flags = DescriptionFlags::new(db.clone());
+        let references = References::new(db.clone());
         let snapshots = args.snapshots.then(|| Snapshots {
             version: some(args.snapshot_version).unwrap_or_else(|| env_id.clone()),
             db,
@@ -183,7 +187,14 @@ impl Search {
             query_describe_model,
             waiting: Mutex::new("opening the engine".into()),
         });
-        tokio::spawn((search.clone()).open(symbols, embedder, snapshots, flags, query_describer));
+        tokio::spawn((search.clone()).open(
+            symbols,
+            embedder,
+            snapshots,
+            flags,
+            references,
+            query_describer,
+        ));
         Ok(Some(search))
     }
 
@@ -210,13 +221,14 @@ impl Search {
     }
 
     /// Opens the engine, trying again until it opens, then indexes the
-    /// snapshots, if it searches them.
+    /// snapshots, if it searches them, and the references.
     async fn open(
         self: Arc<Self>,
         symbols: Symbols,
         embedder: Option<Embedder>,
         snapshots: Option<Snapshots>,
         flags: DescriptionFlags,
+        references: References,
         query_describer: Option<QueryDescriber>,
     ) {
         let mut backoff = Duration::from_secs(1);
@@ -244,8 +256,10 @@ impl Search {
         };
         engine.snapshots = snapshots.as_ref().map(|s| s.version.clone());
         engine.description_flags = Some(flags);
+        engine.references = Some(references);
         engine.query_describer = query_describer;
         let engine = Arc::new(engine);
+        tokio::spawn(references::keep_in_step(engine.clone()));
         if let Some(s) = snapshots {
             tracing::info!(version = %s.version, "searching snapshots");
             // Snapshot vectors join the bundle's, so without those there are none.
@@ -311,7 +325,15 @@ impl Search {
 #[derive(utoipa::OpenApi)]
 #[openapi(
     components(schemas(ErrorResponse)),
-    paths(search_handler, resolve, get_declaration, flag_description)
+    paths(
+        search_handler,
+        resolve,
+        get_declaration,
+        flag_description,
+        put_references,
+        list_references,
+        delete_reference
+    )
 )]
 pub struct ApiDoc;
 
@@ -322,6 +344,11 @@ pub fn routes(search: Arc<Search>) -> Router {
         .route("/resolve", post(resolve))
         .route("/declarations/{name}", get(get_declaration))
         .route("/declarations/{name}/flags", post(flag_description))
+        .route(
+            "/references/{library}",
+            put(put_references).get(list_references),
+        )
+        .route("/references/{library}/{id}", delete(delete_reference))
         .with_state(search)
 }
 
@@ -625,6 +652,117 @@ async fn flag_description(
         version: engine.env_id().to_string(),
         description_flags: counts.get(&key).copied().unwrap_or(0),
     }))
+}
+
+/// Fails within a scope: references are everyone's, so only a request that
+/// no scope bounds changes them.
+fn outside_scopes() -> Result<(), ApiError> {
+    if pisa_db::scope::current().is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorKind::Forbidden,
+        "references are changed outside any scope: send no Pisa-Scope",
+    ))
+}
+
+#[utoipa::path(
+    put, path = "/references/{library}", operation_id = "putReferences", tag = "search",
+    summary = "Keep references",
+    description = "Keeps what search finds that pisa hasn't compiled, such as a registry's \
+        entries: each reference in place of the one of its `id` in the library, embedded and \
+        indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the \
+        references' own: a library of declarations is a 400. pisa checks nothing about a \
+        reference: it is its pusher's word. References are everyone's, in every scope, so a \
+        request within a scope changes none: a 403.",
+    params(("library" = String, Path, description = "The references' library, e.g. `palomar`")),
+    request_body = PutReferencesRequest,
+    responses(
+        (status = 204, description = "Kept and indexed"),
+        (status = 403, description = "`forbidden`: the request has a scope", body = ErrorResponse),
+        ApiErrors,
+    ),
+)]
+async fn put_references(
+    State(search): State<Arc<Search>>,
+    Path(library): Path<String>,
+    Body(req): Body<PutReferencesRequest>,
+) -> Result<StatusCode, ApiError> {
+    outside_scopes()?;
+    let engine = search.engine()?;
+    check_batch(req.references.len())?;
+    let mut compiled = (engine.manifest.libraries.keys().map(String::as_str))
+        .chain(std::iter::once(SNAPSHOT_LIBRARY));
+    if compiled.any(|l| l.eq_ignore_ascii_case(&library)) {
+        return Err(ApiError::new(
+            ErrorKind::BadRequest,
+            format!("{library} is a library of declarations: references need one of their own"),
+        ));
+    }
+    let blank = |r: &&pisa_protocol::search::Reference| {
+        [&r.id, &r.rev, &r.title]
+            .iter()
+            .any(|f| f.trim().is_empty())
+    };
+    if let Some(r) = req.references.iter().find(blank) {
+        return Err(ApiError::new(
+            ErrorKind::BadRequest,
+            format!(
+                "a reference needs an id, a rev and a title; got id {:?}, rev {:?}, title {:?}",
+                r.id, r.rev, r.title
+            ),
+        ));
+    }
+    references::put(engine, &library, req.references)
+        .await
+        .map_err(unavailable)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get, path = "/references/{library}", operation_id = "listReferences", tag = "search",
+    summary = "A library's references",
+    description = "The `id` and `rev` of each reference kept for the library, by `id`, for \
+        whoever pushes them to compare with what it has. None for a library that has none.",
+    params(("library" = String, Path, description = "The references' library")),
+    responses((status = 200, description = "The references", body = ReferencesResponse), ApiErrors),
+)]
+async fn list_references(
+    State(search): State<Arc<Search>>,
+    Path(library): Path<String>,
+) -> Result<Json<ReferencesResponse>, ApiError> {
+    let engine = search.engine()?;
+    let references = references::list(engine, &library)
+        .await
+        .map_err(unavailable)?;
+    Ok(Json(ReferencesResponse { references }))
+}
+
+#[utoipa::path(
+    delete, path = "/references/{library}/{id}", operation_id = "deleteReference", tag = "search",
+    summary = "Forget a reference",
+    description = "Search finds it no more. One that isn't kept is gone already. A 403 within \
+        a scope, as for `PUT /references/{library}`.",
+    params(
+        ("library" = String, Path, description = "The references' library"),
+        ("id" = String, Path, description = "The reference's `id`"),
+    ),
+    responses(
+        (status = 204, description = "Gone"),
+        (status = 403, description = "`forbidden`: the request has a scope", body = ErrorResponse),
+        ApiErrors,
+    ),
+)]
+async fn delete_reference(
+    State(search): State<Arc<Search>>,
+    Path((library, id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    outside_scopes()?;
+    let engine = search.engine()?;
+    references::delete(engine, &library, &id)
+        .await
+        .map_err(unavailable)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

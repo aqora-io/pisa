@@ -17,6 +17,7 @@ pub mod openai;
 pub mod points;
 pub mod qdrant;
 pub mod query_describer;
+pub mod references;
 pub mod server;
 pub mod symbols;
 pub mod text;

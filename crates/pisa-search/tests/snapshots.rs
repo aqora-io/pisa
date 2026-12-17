@@ -19,9 +19,11 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use pisa_db::catalog::{Catalog, Module, ModuleMeta, NewEntry, SnapshotDecl, SnapshotDecls};
 use pisa_db::db::Db;
+use pisa_db::references::{Kept, References};
 use pisa_protocol::api::{CheckResult, Declaration, ProofStatus, Replacement, Replaces};
-use pisa_protocol::search::{Hit, Query, QueryResult, SnapshotScope};
+use pisa_protocol::search::{Hit, Query, QueryResult, Reference, SnapshotScope};
 use pisa_protocol::verify::ReportedDeclaration;
+use pisa_protocol::version::Versions;
 use pisa_search::anthropic::Client;
 use pisa_search::corpus::{Corpus, Decl, Manifest};
 use pisa_search::dense::{self, Embedder};
@@ -32,7 +34,7 @@ use pisa_search::llm::Llm;
 use pisa_search::qdrant::Qdrant;
 use pisa_search::query_describer::{NOT_DESCRIBED, QueryDescriber};
 use pisa_search::symbols::{self, Symbols};
-use pisa_search::{index, load, points};
+use pisa_search::{index, load, points, references};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -1449,5 +1451,330 @@ async fn reconcile_sets_heads() {
         let hits = until(&e, about_doubling(scope), |h| has(h, "double_eq")).await;
         assert_eq!(doubling_modules(&hits), ["PisaSnap.sa2"]);
     }
+    s.done(e).await;
+}
+
+/// An engine over `s`'s collection that keeps references in `db`.
+async fn keeping(s: &Setup, db: &Db) -> Arc<Engine> {
+    let mut e = s.open().await;
+    e.references = Some(References::new(db.clone()));
+    Arc::new(e)
+}
+
+/// A library of references of the test's own, as tests share the database.
+fn registry(s: &Setup) -> String {
+    format!("registry-{}", s.env_id)
+}
+
+fn reference(id: &str, rev: &str, title: &str) -> Reference {
+    Reference {
+        id: id.into(),
+        rev: rev.into(),
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+/// Serves `engine`'s API as a server does, each request within the scope
+/// its `Pisa-Scope` header gives; returns its URL.
+async fn serve(s: &mut Setup, engine: &Arc<Engine>) -> String {
+    use pisa_db::scope::{Scope, within};
+    let search = pisa_search::server::Search::ready(engine.clone(), Versions::default(), None);
+    let scoped = async |req: axum::extract::Request, next: axum::middleware::Next| {
+        let header = req.headers().get(pisa_protocol::scope::HEADER);
+        let scope = header.map(|h| Scope::parse(h.to_str().unwrap()).unwrap());
+        within(scope.unwrap_or_default(), next.run(req)).await
+    };
+    let app = pisa_search::server::router(search).layer(axum::middleware::from_fn(scoped));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    (s.tasks).push(tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap()
+    }));
+    url
+}
+
+/// The id and revision of each of `library`'s references that `env_id`'s
+/// collection has a point for, in order.
+async fn indexed(q: &Qdrant, env_id: &str, library: &str) -> Vec<(String, String)> {
+    let filter = json!({"must": [
+        {"key": "source", "match": {"value": "reference"}},
+        {"key": "library", "match": {"value": library}},
+    ]});
+    let (found, _) = q
+        .scroll(
+            &points::collection(env_id),
+            filter,
+            json!(["name", "rev", "kind"]),
+            100,
+            None,
+        )
+        .await
+        .unwrap();
+    let mut have: Vec<(String, String)> = found
+        .into_iter()
+        .map(|p| {
+            let p = p.payload.unwrap();
+            assert_eq!(p["kind"], "reference");
+            let text = |field: &str| p[field].as_str().unwrap().to_string();
+            (text("name"), text("rev"))
+        })
+        .collect();
+    have.sort();
+    have
+}
+
+fn revs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(id, rev)| (id.to_string(), rev.to_string()))
+        .collect()
+}
+
+/// A pushed reference is kept and indexed; pushed again, it is replaced;
+/// deleted, it is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn references_are_kept_and_indexed() {
+    let Some(mut s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let url = serve(&mut s, &e).await;
+    let library = registry(&s);
+    let c = reqwest::Client::new();
+    let at = |path: &str| format!("{url}/references/{library}{path}");
+    let put = async |references: Value| {
+        let body = json!({"references": references});
+        c.put(at("")).json(&body).send().await.unwrap().status()
+    };
+    let listed = async || -> Value { c.get(at("")).send().await.unwrap().json().await.unwrap() };
+    assert_eq!(listed().await, json!({"references": []}));
+
+    let pushed = json!([
+        {"id": "b", "rev": "1", "title": "Halving a number",
+         "summary": "Half of twice a number is the number."},
+        {"id": "a", "rev": "1", "title": "Doubling a number",
+         "names": ["Registry.double_eq"], "url": "https://registry.test/a"},
+    ]);
+    assert_eq!(put(pushed).await, 204);
+    assert_eq!(
+        listed().await,
+        json!({"references": [{"id": "a", "rev": "1"}, {"id": "b", "rev": "1"}]})
+    );
+    let have = indexed(&s.q, &s.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "1"), ("b", "1")]));
+    // Embedded in one request, as documents: no instruction.
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        s.mocks.embedded.lock().unwrap()[0],
+        [
+            "Halving a number\nHalf of twice a number is the number.",
+            "Doubling a number\nRegistry.double_eq"
+        ]
+    );
+
+    assert_eq!(
+        put(json!([{"id": "a", "rev": "2", "title": "Doubling"}])).await,
+        204
+    );
+    let have = indexed(&s.q, &s.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "2"), ("b", "1")]));
+    assert_eq!(
+        listed().await["references"][0],
+        json!({"id": "a", "rev": "2"})
+    );
+
+    for id in ["b", "b", "a"] {
+        // One that isn't there is gone already.
+        let deleted = c.delete(at(&format!("/{id}"))).send().await.unwrap();
+        assert_eq!(deleted.status(), 204);
+    }
+    assert_eq!(listed().await, json!({"references": []}));
+    assert!(indexed(&s.q, &s.env_id, &library).await.is_empty());
+    s.done(e).await;
+}
+
+/// A push names a library of its own, and gives each reference an id, a
+/// revision and a title.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_is_checked() {
+    let Some(mut s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let url = serve(&mut s, &e).await;
+    let library = registry(&s);
+    let c = reqwest::Client::new();
+    let put = async |library: &str, references: Value| -> (u16, Value) {
+        let body = json!({"references": references});
+        let r = c.put(format!("{url}/references/{library}")).json(&body);
+        let r = r.send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap())
+    };
+    let one = json!([{"id": "a", "rev": "1", "title": "T"}]);
+    // What pisa compiled is its declarations', however it is spelled.
+    for compiled in ["Mathlib", "mathlib", "PisaSnap"] {
+        let (status, body) = put(compiled, one.clone()).await;
+        assert_eq!(status, 400, "{compiled}: {body}");
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(message.contains("a library of declarations"), "{message}");
+    }
+    for missing in ["id", "rev", "title"] {
+        let mut references = one.clone();
+        references[0][missing] = json!(" ");
+        let (status, body) = put(&library, references).await;
+        assert_eq!(
+            (status, &body["error"]["kind"]),
+            (400, &json!("bad_request"))
+        );
+    }
+    let many: Vec<Value> = (0..65)
+        .map(|i| json!({"id": i.to_string(), "rev": "1", "title": "T"}))
+        .collect();
+    assert_eq!(put(&library, json!(many)).await.0, 400);
+    assert!(references::list(&e, &library).await.unwrap().is_empty());
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 0);
+    s.done(e).await;
+}
+
+/// Within a scope, references are read and never changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scope_changes_no_reference() {
+    let Some(mut s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let url = serve(&mut s, &e).await;
+    let library = registry(&s);
+    references::put(&e, &library, vec![reference("a", "1", "Doubling")])
+        .await
+        .unwrap();
+    let c = reqwest::Client::new();
+    let at = |path: &str| format!("{url}/references/{library}{path}");
+    let scope = ("Pisa-Scope", "user=1");
+    let body = json!({"references": [{"id": "b", "rev": "1", "title": "Halving"}]});
+    let put = c.put(at("")).header(scope.0, scope.1).json(&body);
+    let delete = c.delete(at("/a")).header(scope.0, scope.1);
+    for refused in [put, delete] {
+        let r = refused.send().await.unwrap();
+        assert_eq!(r.status(), 403);
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["error"]["kind"], "forbidden", "{body}");
+    }
+    let listed = c.get(at("")).header(scope.0, scope.1).send().await.unwrap();
+    let listed: Value = listed.json().await.unwrap();
+    assert_eq!(listed, json!({"references": [{"id": "a", "rev": "1"}]}));
+    let have = indexed(&s.q, &s.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "1")]));
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+}
+
+/// Another collection, as a new version's is, gets the references the
+/// database keeps without embedding them again, then what changed since,
+/// and loses what is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collection_is_brought_in_step_with_what_is_kept() {
+    let (Some(s), Some(other)) = (setup().await, setup().await) else {
+        return;
+    };
+    let e = keeping(&s, &s.db).await;
+    let library = registry(&s);
+    let both = vec![
+        reference("a", "1", "Doubling"),
+        reference("b", "1", "Halving"),
+    ];
+    references::put(&e, &library, both).await.unwrap();
+    let embeds = s.mocks.embed_calls.load(Ordering::SeqCst);
+
+    let new = keeping(&other, &s.db).await;
+    assert!(indexed(&other.q, &other.env_id, &library).await.is_empty());
+    references::reconcile(&new).await.unwrap();
+    let have = indexed(&other.q, &other.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "1"), ("b", "1")]));
+
+    references::put(&e, &library, vec![reference("a", "2", "Doubling twice")])
+        .await
+        .unwrap();
+    references::delete(&e, &library, "b").await.unwrap();
+    let embeds = embeds + 1;
+    references::reconcile(&new).await.unwrap();
+    let have = indexed(&other.q, &other.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "2")]));
+    assert_eq!(other.mocks.embed_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), embeds);
+
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+    other.done(new).await;
+}
+
+/// A vector of another model isn't the collection's: the reference is
+/// embedded again, and kept with the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_of_another_model_is_embedded_again() {
+    let Some(s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let library = registry(&s);
+    let store = References::new(s.db.clone());
+    let record = |model: &str| references::Record {
+        reference: reference("a", "1", "Doubling"),
+        model: Some(model.into()),
+        vector: Some("00".repeat(dense::DIMS)),
+    };
+    let kept = Kept {
+        id: "a".into(),
+        rev: "1".into(),
+        record: json!(record("another")),
+    };
+    store.put(&library, &[kept]).await.unwrap();
+
+    references::reconcile(&e).await.unwrap();
+    let have = indexed(&s.q, &s.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "1")]));
+    assert_eq!(s.mocks.embedded.lock().unwrap()[0], ["Doubling"]);
+    let kept = store.get(&library, &["a".to_string()]).await.unwrap();
+    let kept: references::Record = serde_json::from_value(kept[0].record.clone()).unwrap();
+    assert_eq!(kept.model.as_deref(), Some(MODEL));
+    assert_ne!(kept.vector, record(MODEL).vector);
+    // In step now: nothing is embedded or written.
+    references::reconcile(&e).await.unwrap();
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 1);
+
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+}
+
+/// A query that doesn't ask for references finds none: what it found before
+/// one was pushed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_finds_no_reference_it_didnt_ask_for() {
+    let Some(s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let library = registry(&s);
+    let queries = [
+        Query {
+            description: Some("addition of natural numbers is commutative".into()),
+            limit: 50,
+            ..Default::default()
+        },
+        Query {
+            name: Some("Nat.add_comm".into()),
+            limit: 50,
+            ..Default::default()
+        },
+    ];
+    let mut before = Vec::new();
+    for q in &queries {
+        before.push(names(&search(&e, q.clone()).await).join(" "));
+    }
+    let about = Reference {
+        summary: "Addition of natural numbers is commutative.".into(),
+        names: vec!["Nat.add_comm".into()],
+        ..reference("Nat.add_comm", "1", "Commutativity of addition")
+    };
+    references::put(&e, &library, vec![about]).await.unwrap();
+    for (q, before) in queries.iter().zip(before) {
+        let hits = search(&e, q.clone()).await;
+        assert_eq!(names(&hits).join(" "), before);
+        assert!(hits.iter().all(|h| h.kind != "reference"), "{hits:?}");
+    }
+    references::delete(&e, &library, "Nat.add_comm")
+        .await
+        .unwrap();
     s.done(e).await;
 }

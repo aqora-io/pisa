@@ -44,7 +44,7 @@ pub const LEASE_TTL: Duration = Duration::from_secs(30);
 /// commit after a later one, and workers' clocks differ.
 const LOOKBACK: Duration = Duration::from_secs(120);
 const POLL_EVERY: Duration = Duration::from_secs(2);
-const RECONCILE_EVERY: Duration = Duration::from_secs(6 * 3600);
+pub(crate) const RECONCILE_EVERY: Duration = Duration::from_secs(6 * 3600);
 
 /// Rows read per page of the catalog.
 const PAGE: u32 = 1000;
@@ -53,13 +53,13 @@ const PAGE: u32 = 1000;
 const MAX_ATTEMPTS: u32 = 3;
 /// The first wait before describing a module again after a failure; it
 /// doubles with each attempt. Embedding waits this long after a failure.
-const RETRY_AFTER: Duration = Duration::from_secs(60);
+pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(60);
 /// How long describing stops after the LLM refuses the key.
 const AUTH_PAUSE: Duration = Duration::from_secs(300);
 /// Document views embedded per request.
-const EMBED_BATCH: usize = 32;
+pub(crate) const EMBED_BATCH: usize = 32;
 /// Points written per upsert.
-const UPSERT_BATCH: usize = 256;
+pub(crate) const UPSERT_BATCH: usize = 256;
 
 /// The search service's record for one declaration of a snapshot module.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -124,11 +124,11 @@ fn view_hash(model: &str, d: &Decl, informal: Option<&Informal>) -> String {
     hex::encode(text_hash(model, &document_view(d, informal)))
 }
 
-fn encode_vector(v: &[i8]) -> String {
+pub(crate) fn encode_vector(v: &[i8]) -> String {
     hex::encode(v.iter().map(|&x| x as u8).collect::<Vec<u8>>())
 }
 
-fn decode_vector(s: &str) -> Option<Vec<f32>> {
+pub(crate) fn decode_vector(s: &str) -> Option<Vec<f32>> {
     let bytes = hex::decode(s).ok()?;
     (bytes.len() == DIMS).then(|| {
         bytes

@@ -6,10 +6,14 @@
 //! | `POST /resolve` | [`ResolveRequest`] → [`ResolveResponse`] |
 //! | `GET /declarations/{name}` | → [`GetDeclarationResponse`] |
 //! | `POST /declarations/{name}/flags` | [`FlagDescriptionRequest`] → [`FlagDescriptionResponse`] |
+//! | `PUT /references/{library}` | [`PutReferencesRequest`] → nothing |
+//! | `GET /references/{library}` | → [`ReferencesResponse`] |
+//! | `DELETE /references/{library}/{id}` | → nothing |
 //!
 //! Errors use [`crate::api::ErrorResponse`]. Unknown names and empty results
-//! are ordinary answers, never errors. Every response names the `version` (the
-//! project version) its index was built from; a request may name one.
+//! are ordinary answers, never errors. Every response about declarations
+//! names the `version` (the project version) its index was built from; a
+//! request for them may name one.
 
 use std::collections::BTreeMap;
 
@@ -374,6 +378,47 @@ pub struct FlagDescriptionResponse {
     pub version: String,
     /// The flags on the description now, from every scope, this one included.
     pub description_flags: u32,
+}
+
+/// Something search finds that pisa hasn't compiled, such as an entry of a
+/// registry of formalized results. It is its pusher's word: pisa checks
+/// nothing about it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Reference {
+    /// What names it in its library, e.g. `000062`.
+    pub id: String,
+    /// What tells one state of it from another, e.g. its version.
+    pub rev: String,
+    /// What it is called, in words.
+    pub title: String,
+    /// What it states, in words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    /// The Lean declarations it is about, by their full names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// Where to read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct PutReferencesRequest {
+    /// At most 64, each with an `id`, a `rev` and a `title`.
+    pub references: Vec<Reference>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReferencesResponse {
+    /// The library's references, by `id`.
+    pub references: Vec<ReferenceRev>,
+}
+
+/// A reference pisa has, and in which state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReferenceRev {
+    pub id: String,
+    pub rev: String,
 }
 
 /// A natural-language description of a declaration.

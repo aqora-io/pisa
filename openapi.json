@@ -2969,6 +2969,21 @@
         ],
         "type": "string"
       },
+      "PutReferencesRequest": {
+        "properties": {
+          "references": {
+            "description": "At most 64, each with an `id`, a `rev` and a `title`.",
+            "items": {
+              "$ref": "#/components/schemas/Reference"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "references"
+        ],
+        "type": "object"
+      },
       "Query": {
         "description": "One search. Fill as many fields as you can: each feeds different lanes,\nand more fields mean better fusion. A formula in `latex`, `pattern` or\n`text` finds more with a plain-English `description` of it alongside.",
         "properties": {
@@ -3390,6 +3405,75 @@
         "required": [
           "snapshot_id",
           "by"
+        ],
+        "type": "object"
+      },
+      "Reference": {
+        "description": "Something search finds that pisa hasn't compiled, such as an entry of a\nregistry of formalized results. It is its pusher's word: pisa checks\nnothing about it.",
+        "properties": {
+          "id": {
+            "description": "What names it in its library, e.g. `000062`.",
+            "type": "string"
+          },
+          "names": {
+            "description": "The Lean declarations it is about, by their full names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rev": {
+            "description": "What tells one state of it from another, e.g. its version.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "What it states, in words.",
+            "type": "string"
+          },
+          "title": {
+            "description": "What it is called, in words.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where to read it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rev",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ReferenceRev": {
+        "description": "A reference pisa has, and in which state.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "ReferencesResponse": {
+        "properties": {
+          "references": {
+            "description": "The library's references, by `id`.",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceRev"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "references"
         ],
         "type": "object"
       },
@@ -6061,6 +6145,395 @@
         "summary": "An async request's answer",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/references/{library}": {
+      "get": {
+        "description": "The `id` and `rev` of each reference kept for the library, by `id`, for whoever pushes them to compare with what it has. None for a library that has none.",
+        "operationId": "listReferences",
+        "parameters": [
+          {
+            "description": "The references' library",
+            "in": "path",
+            "name": "library",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "in": "header",
+            "name": "Pisa-Scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferencesResponse"
+                }
+              }
+            },
+            "description": "The references"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`bad_request`: the request breaks the API's rules."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`: an unknown or expired job, state, session, snapshot or\ndeclaration."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a\nlimit was hit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`capacity`: no worker took the job in time; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unavailable`: e.g. search isn't ready; `worker_lost`: the job was\nlost, and `resend_safe` says whether to send it again; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A library's references",
+        "tags": [
+          "search"
+        ]
+      },
+      "put": {
+        "description": "Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.",
+        "operationId": "putReferences",
+        "parameters": [
+          {
+            "description": "The references' library, e.g. `palomar`",
+            "in": "path",
+            "name": "library",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "in": "header",
+            "name": "Pisa-Scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutReferencesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Kept and indexed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`bad_request`: the request breaks the API's rules."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`forbidden`: the request has a scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`: an unknown or expired job, state, session, snapshot or\ndeclaration."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a\nlimit was hit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`capacity`: no worker took the job in time; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unavailable`: e.g. search isn't ready; `worker_lost`: the job was\nlost, and `resend_safe` says whether to send it again; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Keep references",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/references/{library}/{id}": {
+      "delete": {
+        "description": "Search finds it no more. One that isn't kept is gone already. A 403 within a scope, as for `PUT /references/{library}`.",
+        "operationId": "deleteReference",
+        "parameters": [
+          {
+            "description": "The references' library",
+            "in": "path",
+            "name": "library",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The reference's `id`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The request's scope: groups of `key=value` labels, separated by `;`, each group's pairs by commas, e.g. `user=42; readonly public=true`. What the request creates carries the labels of the first editable group, and what it names or reaches must match a group, else it is a 404. A `readonly` group reaches snapshots only. Run names and idempotency keys are unique within a scope. Without it, the request is bounded by nothing.",
+            "in": "header",
+            "name": "Pisa-Scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Gone"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`bad_request`: the request breaks the API's rules."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`forbidden`: the request has a scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`: an unknown or expired job, state, session, snapshot or\ndeclaration."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`lean` or `policy`: refused; `timeout`, `out_of_memory` or `crash`: a\nlimit was hit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`capacity`: no worker took the job in time; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unavailable`: e.g. search isn't ready; `worker_lost`: the job was\nlost, and `resend_safe` says whether to send it again; retry later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Forget a reference",
+        "tags": [
+          "search"
         ]
       }
     },
