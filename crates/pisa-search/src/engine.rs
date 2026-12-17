@@ -27,7 +27,7 @@ use crate::dense::{Embedder, QUERY_INSTRUCTION};
 use crate::encode;
 use crate::index::{BundleManifest, StoredDecl};
 use crate::informal_store::description_hash;
-use crate::points::{PointPayload, collection, entries_collection};
+use crate::points::{PointPayload, REFERENCE, collection, entries_collection};
 use crate::qdrant::{Qdrant, ScoredPoint, any, is};
 use crate::query_describer::{Missing, QueryDescriber, describe_format, prompt, with_description};
 use crate::symbols::Symbols;
@@ -489,7 +489,10 @@ impl Engine {
             let last = lower.rsplit('.').next().unwrap_or(&lower).to_string();
             let len = lower.chars().count().max(1) as f64;
             for s in c.iter_mut() {
-                let d = edit_distance(&lower, &last, &s.payload.name) as f64;
+                // A reference is as close as its id or a name it is about.
+                let names = std::iter::once(&s.payload.name).chain(&s.payload.names);
+                let d = names.map(|n| edit_distance(&lower, &last, n)).min();
+                let d = d.unwrap_or_default() as f64;
                 s.score += self.weights.name_edit * (1.0 - d / len).max(0.0);
             }
         }
@@ -579,7 +582,7 @@ impl Engine {
     }
 
     /// Which of the queries' identifiers name a declaration of the index or
-    /// of a snapshot, in one request.
+    /// of a snapshot, in one request. A reference's id names none.
     async fn known_names(&self, parsed: &[Parsed]) -> Result<HashSet<String>, SearchError> {
         let mut names: Vec<&String> = (parsed.iter())
             .flat_map(|p| p.identifiers.iter().chain(&p.concl_identifiers))
@@ -590,7 +593,12 @@ impl Engine {
             return Ok(HashSet::new());
         }
         let searches = (names.iter())
-            .map(|n| json!({"filter": and(vec![is("name", n.as_str())]), "limit": 1}))
+            .map(|n| {
+                let filter = json!({
+                    "must": [is("name", n.as_str())], "must_not": [is("source", REFERENCE)],
+                });
+                json!({"filter": filter, "limit": 1})
+            })
             .collect();
         let found = self.q.query_batch(&self.collection, searches).await?;
         Ok(names
@@ -713,7 +721,8 @@ impl Engine {
         futures::future::try_join_all(lookups).await
     }
 
-    /// The declarations a query may see: its scope, libraries and kinds.
+    /// What a query may see: the declarations of its scope, libraries and
+    /// kinds, and the references if it asks for them.
     fn filter(&self, q: &Query, reached: &Reached, modules: Option<&[String]>) -> Value {
         let base = and(vec![is("source", "base")]);
         let scope = match reached {
@@ -736,6 +745,9 @@ impl Engine {
         }
         if !q.kinds.is_empty() {
             must.push(any("kind", &q.kinds));
+        }
+        if q.references {
+            return json!({"should": [and(must), and(vec![is("source", REFERENCE)])]});
         }
         and(must)
     }
@@ -857,7 +869,8 @@ impl Engine {
 
     /// Folds each query's deprecated aliases into their targets, fetched
     /// when they aren't among the candidates, and `to_additive` pairs into
-    /// the better-scored one.
+    /// the better-scored one. A reference is no declaration, whatever its
+    /// id: it stays as it is.
     async fn fold(&self, candidates: &mut [Vec<Scored>]) -> anyhow::Result<()> {
         let mut missing: Vec<String> = Vec::new();
         for c in candidates.iter() {
@@ -893,6 +906,10 @@ impl Engine {
             // repeat across snapshot modules.
             let mut at: HashMap<(Option<String>, String), usize> = HashMap::new();
             for s in std::mem::take(c) {
+                if s.payload.source == REFERENCE {
+                    out.push(s);
+                    continue;
+                }
                 let module = s.payload.module_id.clone();
                 let (name, s) = match s.payload.deprecated_to.clone() {
                     Some(t) if s.payload.source == "base" => match fetched.get(&t) {
@@ -927,6 +944,7 @@ impl Engine {
             let by_name: HashMap<(Option<String>, String), usize> = out
                 .iter()
                 .enumerate()
+                .filter(|(_, s)| s.payload.source != REFERENCE)
                 .map(|(i, s)| ((s.payload.module_id.clone(), s.payload.name.clone()), i))
                 .collect();
             let mut dropped = vec![false; out.len()];
@@ -1637,14 +1655,15 @@ fn sentence_ends(text: &str) -> Vec<usize> {
 
 /// About 150 tokens for a model: name, kind and library; signature; the start
 /// of a definition's value; a summary; a line of flags when there are any.
+/// A reference has its title where the signature is, and a flag that says
+/// what it isn't.
 pub fn render(n: usize, d: &StoredDecl, summary: Option<&str>, flags: &Flags) -> String {
-    let mut out = format!(
-        "{n}. {}   {} · {}\n   {}",
-        d.name,
-        d.kind,
-        d.library,
-        short_signature(d)
-    );
+    let reference = d.kind == REFERENCE;
+    let second = match &d.informal {
+        Some(i) if reference => i.informal_name.clone(),
+        _ => short_signature(d),
+    };
+    let mut out = format!("{n}. {}   {} · {}\n   {second}", d.name, d.kind, d.library);
     if let Some(v) = &d.value {
         let v: String = v.split_whitespace().collect::<Vec<_>>().join(" ");
         out.push_str("\n   := ");
@@ -1655,6 +1674,15 @@ pub fn render(n: usize, d: &StoredDecl, summary: Option<&str>, flags: &Flags) ->
         out.push_str(s);
     }
     let mut notes = Vec::new();
+    if reference {
+        let at = d.source_url.as_ref().map(|url| format!(" at {url}"));
+        notes.push(format!(
+            "a reference, not a declaration: {} keeps it{}; pisa hasn't checked it and code \
+             can't import it",
+            d.library,
+            at.unwrap_or_default()
+        ));
+    }
     if flags.uses_sorry {
         notes.push("depends on sorry: not usable as a proof step".to_string());
     }
@@ -1935,6 +1963,35 @@ mod tests {
         let text = render(1, &long, None, &Flags::default());
         let value = text.lines().last().unwrap();
         assert_eq!(value.chars().count(), "   := ".len() + 201);
+    }
+
+    /// A reference's rendering has its title where a signature is, and says
+    /// what it isn't.
+    #[test]
+    fn a_rendered_reference_says_it_is_no_declaration() {
+        let r = pisa_protocol::search::Reference {
+            id: "000062".into(),
+            title: "Sharp right theorem".into(),
+            summary: "The bound is attained.".into(),
+            url: Some("https://registry.test/000062".into()),
+            ..Default::default()
+        };
+        let point = crate::points::reference_point("palomar", &r, None, &BTreeMap::new());
+        let payload: PointPayload = serde_json::from_value(point["payload"].clone()).unwrap();
+        let d = payload.stored();
+        let text = render(2, &d, summary(&d).as_deref(), &Flags::default());
+        assert_eq!(
+            text,
+            "2. 000062   reference · palomar\n   Sharp right theorem\n   The bound is attained.\n   \
+             ⚠ a reference, not a declaration: palomar keeps it at https://registry.test/000062; \
+             pisa hasn't checked it and code can't import it"
+        );
+        let unlinked = StoredDecl {
+            source_url: None,
+            ..d
+        };
+        let text = render(2, &unlinked, None, &Flags::default());
+        assert!(text.ends_with("⚠ a reference, not a declaration: palomar keeps it; pisa hasn't checked it and code can't import it"), "{text}");
     }
 
     #[test]

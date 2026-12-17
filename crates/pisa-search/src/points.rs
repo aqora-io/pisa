@@ -117,6 +117,9 @@ pub struct PointPayload {
     pub has_heads: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<String>,
+    /// For a reference: the declarations it is about, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl PointPayload {
@@ -222,6 +225,7 @@ pub fn reference_point(
         // As a snapshot declaration's.
         pagerank: 1.0,
         rev: Some(r.rev.clone()),
+        names: r.names.clone(),
         ..Default::default()
     };
     let names: Vec<&str> = std::iter::once(&r.id)
@@ -398,7 +402,7 @@ mod tests {
             ("reference", "reference", "palomar")
         );
         assert_eq!((p.name.as_str(), p.rev.as_deref()), ("000062", Some("3")));
-        assert_eq!(p.source_url, r.url);
+        assert_eq!((&p.source_url, &p.names), (&r.url, &r.names));
         let informal = p.informal.unwrap();
         assert_eq!(informal.informal_name, "Sharp right theorem");
         assert_eq!(informal.statement_nl, "The bound is attained.");

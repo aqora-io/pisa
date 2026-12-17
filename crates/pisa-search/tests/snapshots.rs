@@ -1778,3 +1778,122 @@ async fn a_query_finds_no_reference_it_didnt_ask_for() {
         .unwrap();
     s.done(e).await;
 }
+
+/// A query that asks for references finds them among the declarations, in
+/// one list, whatever libraries and kinds it restricts declarations to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_that_asks_finds_references_among_declarations() {
+    let Some(s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let library = registry(&s);
+    let commutes = Reference {
+        summary: "Adding two natural numbers in either order gives the same sum.".into(),
+        names: vec!["Registry.add_commutes".into()],
+        url: Some("https://registry.test/c1".into()),
+        ..reference("c1", "1", "Addition of natural numbers is commutative")
+    };
+    let unrelated = Reference {
+        summary: "Every bounded monotone sequence converges.".into(),
+        ..reference("m1", "1", "Monotone convergence")
+    };
+    references::put(&e, &library, vec![commutes, unrelated])
+        .await
+        .unwrap();
+    let asking = |q: Query| Query {
+        references: true,
+        ..q
+    };
+    let about = asking(Query {
+        description: Some("addition of natural numbers is commutative".into()),
+        ..Default::default()
+    });
+    let r = result(&e, &about).await;
+    assert!(complete(&r), "{r:?}");
+    let hits = r.hits;
+    // The declaration and the reference that say it, before what doesn't.
+    let mut first = names(&hits[..2]);
+    first.sort();
+    assert_eq!(first, ["Nat.add_comm", "c1"], "{:?}", names(&hits));
+    assert!(hits.is_sorted_by(|a, b| a.score >= b.score));
+    let hit = hits.iter().find(|h| h.name == "c1").unwrap();
+    assert_eq!(
+        (hit.kind.as_str(), &hit.library, hit.module.as_str()),
+        ("reference", &library, "")
+    );
+    assert_eq!(hit.signature, "");
+    assert_eq!(
+        hit.title.as_deref(),
+        Some("Addition of natural numbers is commutative")
+    );
+    assert_eq!(
+        hit.summary.as_deref(),
+        Some("Adding two natural numbers in either order gives the same sum.")
+    );
+    assert_eq!(hit.description_source.as_ref(), Some(&library));
+    assert_eq!(hit.source_url.as_deref(), Some("https://registry.test/c1"));
+    assert!(hit.snapshot_ids.is_empty() && hit.status.is_none() && hit.verified.is_none());
+    assert!(
+        hit.text
+            .contains("Addition of natural numbers is commutative")
+            && hit.text.contains("a reference, not a declaration"),
+        "{}",
+        hit.text
+    );
+
+    // Libraries and kinds are the declarations'.
+    let restricted = Query {
+        libraries: vec!["Mathlib".into()],
+        kinds: vec!["theorem".into()],
+        ..about.clone()
+    };
+    let hits = search(&e, restricted).await;
+    assert!(has(&hits, "c1") && has(&hits, "Nat.add_comm"), "{hits:?}");
+
+    // By the names it is about, and by its id.
+    let named = asking(Query {
+        name: Some("Registry.add_comutes".into()),
+        ..Default::default()
+    });
+    assert_eq!(search(&e, named).await[0].name, "c1");
+    let id = asking(Query {
+        name: Some("m1".into()),
+        ..Default::default()
+    });
+    assert_eq!(search(&e, id).await[0].name, "m1");
+
+    let text = Query {
+        format: pisa_protocol::search::Format::Text,
+        ..about
+    };
+    let text = result(&e, &text).await.text.unwrap();
+    assert!(text.contains("reference · registry-"), "{text}");
+    for id in ["c1", "m1"] {
+        references::delete(&e, &library, id).await.unwrap();
+    }
+    s.done(e).await;
+}
+
+/// A reference whose id is a declaration's name is a hit of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_is_not_folded_into_a_declaration_of_its_name() {
+    let Some(s) = setup().await else { return };
+    let e = keeping(&s, &s.db).await;
+    let library = registry(&s);
+    let same = reference("Nat.add_comm", "1", "Commutativity of addition");
+    references::put(&e, &library, vec![same]).await.unwrap();
+    let q = Query {
+        name: Some("Nat.add_comm".into()),
+        references: true,
+        ..Default::default()
+    };
+    let hits = search(&e, q).await;
+    let mut kinds: Vec<&str> = (hits.iter().filter(|h| h.name == "Nat.add_comm"))
+        .map(|h| h.kind.as_str())
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["reference", "theorem"], "{hits:?}");
+    references::delete(&e, &library, "Nat.add_comm")
+        .await
+        .unwrap();
+    s.done(e).await;
+}

@@ -472,7 +472,7 @@ fn unavailable(e: impl std::fmt::Display) -> ApiError {
     post, path = "/search", operation_id = "search", tag = "search",
     summary = "Search declarations",
     description = "Finds declarations of the index's libraries (Mathlib, Physlib and CSLib in the \
-        default one), and snapshot declarations when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. \
+        default one), and snapshot declarations and references when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. \
         At most 64 queries; each gets a result, in order. A 404 on a server without search.",
     request_body = SearchRequest,
     responses((status = 200, description = "A result per query, in order", body = SearchResponse), ApiErrors),
@@ -671,7 +671,8 @@ fn outside_scopes() -> Result<(), ApiError> {
     summary = "Keep references",
     description = "Keeps what search finds that pisa hasn't compiled, such as a registry's \
         entries: each reference in place of the one of its `id` in the library, embedded and \
-        indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the \
+        indexed, for the queries that ask for `references`. At most 64, each with an `id`, a \
+        `rev` and a `title`. The library is the \
         references' own: a library of declarations is a 400. pisa checks nothing about a \
         reference: it is its pusher's word. References are everyone's, in every scope, so a \
         request within a scope changes none: a 403.",

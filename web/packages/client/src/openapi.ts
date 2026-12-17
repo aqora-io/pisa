@@ -246,7 +246,7 @@ export interface paths {
         get: operations["listReferences"];
         /**
          * Keep references
-         * @description Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.
+         * @description Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed, for the queries that ask for `references`. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.
          */
         put: operations["putReferences"];
         post?: never;
@@ -331,7 +331,7 @@ export interface paths {
         put?: never;
         /**
          * Search declarations
-         * @description Finds declarations of the index's libraries (Mathlib, Physlib and CSLib in the default one), and snapshot declarations when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. At most 64 queries; each gets a result, in order. A 404 on a server without search.
+         * @description Finds declarations of the index's libraries (Mathlib, Physlib and CSLib in the default one), and snapshot declarations and references when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. At most 64 queries; each gets a result, in order. A 404 on a server without search.
          */
         post: operations["search"];
         delete?: never;
@@ -2138,23 +2138,26 @@ export interface components {
         Hit: {
             /**
              * @description Where `title` and `summary` come from: the description's source, e.g.
-             *     "lsv2-v4.28.0-rc1" (LeanSearch v2's) or the model that wrote it, or
-             *     "docstring" when the summary is the docstring's. A description is a
-             *     search aid: the signature says what holds.
+             *     "lsv2-v4.28.0-rc1" (LeanSearch v2's) or the model that wrote it,
+             *     "docstring" when the summary is the docstring's, or a reference's
+             *     library. A description is a search aid: the signature says what holds.
              */
             description_source?: string;
             flags: components["schemas"]["Flags"];
+            /** @description `reference` for a reference. */
             kind: string;
             /** @description `PisaSnap` for a snapshot's declaration. */
             library: string;
+            /** @description Empty for a reference. */
             module: string;
+            /** @description A reference's id in its library. */
             name: string;
             /**
              * Format: double
              * @description Fused score; only comparable within one query.
              */
             score: number;
-            /** @description The declaration's signature, with notation. */
+            /** @description The declaration's signature, with notation; empty for a reference. */
             signature: string;
             /**
              * @description For a declaration of a snapshot module (named in `module`, with the
@@ -2624,6 +2627,15 @@ export interface components {
             name?: string;
             /** @description A Lean expression or pattern, e.g. `Matrix.trace ?A = 1`. */
             pattern?: string;
+            /**
+             * @description Also find references (default: no): what pisa hasn't compiled, kept
+             *     with `PUT /references/{library}`, such as a registry's entries, ranked
+             *     among the declarations. `libraries` and `kinds` restrict the
+             *     declarations only. A reference's hit has the `kind` `reference`, its
+             *     library in `library`, its id in `name`, a `title`, and no `module` or
+             *     `signature`: pisa hasn't checked it, and code can't import it.
+             */
+            references?: boolean;
             /**
              * @description Snapshots to search as well as the base libraries (default: none):
              *     heads only, those that no other snapshot replaces.

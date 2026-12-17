@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pisa_db::db::Db;
 use pisa_db::description_flags::DescriptionFlags;
-use pisa_protocol::search::{Format, Informal, Query, SnapshotScope};
+use pisa_db::references::References;
+use pisa_protocol::search::{Format, Informal, Query, Reference, SnapshotScope};
 use pisa_protocol::version::Versions;
 use pisa_search::anthropic::Client;
 use pisa_search::corpus::{self, Corpus, Decl, Manifest};
@@ -18,7 +19,7 @@ use pisa_search::llm::Llm;
 use pisa_search::qdrant::Qdrant;
 use pisa_search::query_describer::QueryDescriber;
 use pisa_search::symbols::{self, Symbols};
-use pisa_search::{index, load, points};
+use pisa_search::{index, load, points, references};
 
 struct D<'a> {
     name: &'a str,
@@ -1415,5 +1416,37 @@ async fn a_lane_without_weight_is_not_asked() {
         .unwrap();
     let hits: Vec<&str> = r[0].hits.iter().map(|h| h.name.as_str()).collect();
     assert!(hits.is_empty(), "{hits:?}");
+    t.done().await;
+}
+
+/// A reference's id names no declaration: a query that mentions it is
+/// weighed as it was before the reference was pushed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_references_id_names_no_declaration() {
+    let Some(mut t) = engine().await else { return };
+    t.engine.references = Some(References::new(Db::memory().await));
+    // `trace` suggests `Matrix.trace`, weakly unless the query names a
+    // declaration too.
+    let q = Query {
+        pattern: Some("Registry.entry (trace A)".into()),
+        limit: 10,
+        ..Default::default()
+    };
+    let scores = async || -> Vec<(String, f64)> {
+        let hits = t.engine.search(&q).await.unwrap().hits;
+        hits.into_iter().map(|h| (h.name, h.score)).collect()
+    };
+    let before = scores().await;
+    assert!(!before.is_empty());
+    let entry = Reference {
+        id: "Registry.entry".into(),
+        rev: "1".into(),
+        title: "An entry".into(),
+        ..Default::default()
+    };
+    references::put(&t.engine, "registry", vec![entry])
+        .await
+        .unwrap();
+    assert_eq!(scores().await, before);
     t.done().await;
 }

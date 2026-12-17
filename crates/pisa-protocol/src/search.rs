@@ -86,6 +86,14 @@ pub struct Query {
     /// heads only, those that no other snapshot replaces.
     #[serde(default, skip_serializing_if = "SnapshotScope::is_none")]
     pub snapshots: SnapshotScope,
+    /// Also find references (default: no): what pisa hasn't compiled, kept
+    /// with `PUT /references/{library}`, such as a registry's entries, ranked
+    /// among the declarations. `libraries` and `kinds` restrict the
+    /// declarations only. A reference's hit has the `kind` `reference`, its
+    /// library in `library`, its id in `name`, a `title`, and no `module` or
+    /// `signature`: pisa hasn't checked it, and code can't import it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub references: bool,
     /// How the result carries its hits (default `full`).
     #[serde(default, skip_serializing_if = "Format::is_full")]
     pub format: Format,
@@ -141,6 +149,7 @@ impl Default for Query {
             limit: default_limit(),
             include_sorried: None,
             snapshots: SnapshotScope::None,
+            references: false,
             format: Format::Full,
         }
     }
@@ -176,12 +185,15 @@ pub struct QueryResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Hit {
+    /// A reference's id in its library.
     pub name: String,
+    /// `reference` for a reference.
     pub kind: String,
     /// `PisaSnap` for a snapshot's declaration.
     pub library: String,
+    /// Empty for a reference.
     pub module: String,
-    /// The declaration's signature, with notation.
+    /// The declaration's signature, with notation; empty for a reference.
     pub signature: String,
     /// What a definition, abbreviation or opaque is defined as, with
     /// notation, past the parameters the signature names; cut at 1,000
@@ -196,9 +208,9 @@ pub struct Hit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     /// Where `title` and `summary` come from: the description's source, e.g.
-    /// "lsv2-v4.28.0-rc1" (LeanSearch v2's) or the model that wrote it, or
-    /// "docstring" when the summary is the docstring's. A description is a
-    /// search aid: the signature says what holds.
+    /// "lsv2-v4.28.0-rc1" (LeanSearch v2's) or the model that wrote it,
+    /// "docstring" when the summary is the docstring's, or a reference's
+    /// library. A description is a search aid: the signature says what holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description_source: Option<String>,
     #[schema(required = true)]
@@ -478,6 +490,13 @@ mod tests {
         assert_eq!(serde_json::to_value(&f).unwrap(), json!({}));
         assert_eq!(q.snapshots, SnapshotScope::None);
         assert!(serde_json::to_value(&q).unwrap().get("snapshots").is_none());
+        assert!(!q.references);
+        assert!(
+            serde_json::to_value(&q)
+                .unwrap()
+                .get("references")
+                .is_none()
+        );
     }
 
     #[test]

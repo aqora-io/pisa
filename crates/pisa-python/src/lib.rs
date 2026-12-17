@@ -1152,6 +1152,7 @@ impl Base {
             limit,
             include_sorried,
             snapshots,
+            references: false,
             format,
         };
         self.call(py, async move { inner.search(&query).await })

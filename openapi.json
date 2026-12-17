@@ -2235,13 +2235,14 @@
       "Hit": {
         "properties": {
           "description_source": {
-            "description": "Where `title` and `summary` come from: the description's source, e.g.\n\"lsv2-v4.28.0-rc1\" (LeanSearch v2's) or the model that wrote it, or\n\"docstring\" when the summary is the docstring's. A description is a\nsearch aid: the signature says what holds.",
+            "description": "Where `title` and `summary` come from: the description's source, e.g.\n\"lsv2-v4.28.0-rc1\" (LeanSearch v2's) or the model that wrote it,\n\"docstring\" when the summary is the docstring's, or a reference's\nlibrary. A description is a search aid: the signature says what holds.",
             "type": "string"
           },
           "flags": {
             "$ref": "#/components/schemas/Flags"
           },
           "kind": {
+            "description": "`reference` for a reference.",
             "type": "string"
           },
           "library": {
@@ -2249,9 +2250,11 @@
             "type": "string"
           },
           "module": {
+            "description": "Empty for a reference.",
             "type": "string"
           },
           "name": {
+            "description": "A reference's id in its library.",
             "type": "string"
           },
           "score": {
@@ -2260,7 +2263,7 @@
             "type": "number"
           },
           "signature": {
-            "description": "The declaration's signature, with notation.",
+            "description": "The declaration's signature, with notation; empty for a reference.",
             "type": "string"
           },
           "snapshot_ids": {
@@ -3040,6 +3043,10 @@
           "pattern": {
             "description": "A Lean expression or pattern, e.g. `Matrix.trace ?A = 1`.",
             "type": "string"
+          },
+          "references": {
+            "description": "Also find references (default: no): what pisa hasn't compiled, kept\nwith `PUT /references/{library}`, such as a registry's entries, ranked\namong the declarations. `libraries` and `kinds` restrict the\ndeclarations only. A reference's hit has the `kind` `reference`, its\nlibrary in `library`, its id in `name`, a `title`, and no `module` or\n`signature`: pisa hasn't checked it, and code can't import it.",
+            "type": "boolean"
           },
           "snapshots": {
             "$ref": "#/components/schemas/SnapshotScope",
@@ -6270,7 +6277,7 @@
         ]
       },
       "put": {
-        "description": "Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.",
+        "description": "Keeps what search finds that pisa hasn't compiled, such as a registry's entries: each reference in place of the one of its `id` in the library, embedded and indexed, for the queries that ask for `references`. At most 64, each with an `id`, a `rev` and a `title`. The library is the references' own: a library of declarations is a 400. pisa checks nothing about a reference: it is its pusher's word. References are everyone's, in every scope, so a request within a scope changes none: a 403.",
         "operationId": "putReferences",
         "parameters": [
           {
@@ -6923,7 +6930,7 @@
     },
     "/search": {
       "post": {
-        "description": "Finds declarations of the index's libraries (Mathlib, Physlib and CSLib in the default one), and snapshot declarations when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. At most 64 queries; each gets a result, in order. A 404 on a server without search.",
+        "description": "Finds declarations of the index's libraries (Mathlib, Physlib and CSLib in the default one), and snapshot declarations and references when asked for, from a description, LaTeX, a Lean pattern or goal, or a partial or misspelled name. At most 64 queries; each gets a result, in order. A 404 on a server without search.",
         "operationId": "search",
         "parameters": [
           {
