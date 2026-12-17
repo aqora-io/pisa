@@ -1346,6 +1346,7 @@ class Client:
         limit: int = 5,
         include_sorried: bool | None = None,
         snapshots: SnapshotScope | None = None,
+        references: bool = False,
         format: Format | None = None,
     ) -> QueryResult:
         """Search declarations by free `text` or by the fields that apply: a
@@ -1358,7 +1359,10 @@ class Client:
         `text`, and no `hits`.
         `snapshots` also searches snapshot modules: "all", or {"labels":
         {...}} for the modules of the heads with every label, heads being the
-        snapshots that nothing replaces. Unknown names and empty results are
+        snapshots that nothing replaces.
+        `references=True` also finds references, whatever `libraries` and
+        `kinds` say: hits of kind `reference`, which their `library` keeps
+        and pisa hasn't checked. Unknown names and empty results are
         answers, not errors."""
     def search_batch(self, queries: list[Query]) -> list[QueryResult]:
         """Run up to 64 queries in one request; results keep their order."""
@@ -1381,6 +1385,18 @@ class Client:
         how many flags that description has now. The flag carries no scope:
         it counts for every client. Raises NotFoundError for a declaration
         without a description."""
+    def put_references(self, library: str, references: list[Reference]) -> None:
+        """Keep up to 64 references, each in place of the one of its id in
+        `library`, and index them: what search finds that pisa hasn't
+        compiled, such as a registry's entries. `library` is theirs alone:
+        no library of declarations. Raises ForbiddenError for a client with a
+        scope: references are changed outside any."""
+    def list_references(self, library: str) -> list[ReferenceRev]:
+        """The id and revision of each reference kept for `library`, for
+        whoever pushes them to compare with what it has."""
+    def delete_reference(self, library: str, id: str) -> None:
+        """Forget `library`'s reference `id`, if it has one. Raises
+        ForbiddenError for a client with a scope."""
 
 # Made from Client by tests/test_stubs.py: PISA_UPDATE_STUBS=1 pytest tests/test_stubs.py
 class AsyncClient:
@@ -1916,6 +1932,7 @@ class AsyncClient:
         limit: int = 5,
         include_sorried: bool | None = None,
         snapshots: SnapshotScope | None = None,
+        references: bool = False,
         format: Format | None = None,
     ) -> Future[QueryResult]:
         """Search declarations by free `text` or by the fields that apply: a
@@ -1928,7 +1945,10 @@ class AsyncClient:
         `text`, and no `hits`.
         `snapshots` also searches snapshot modules: "all", or {"labels":
         {...}} for the modules of the heads with every label, heads being the
-        snapshots that nothing replaces. Unknown names and empty results are
+        snapshots that nothing replaces.
+        `references=True` also finds references, whatever `libraries` and
+        `kinds` say: hits of kind `reference`, which their `library` keeps
+        and pisa hasn't checked. Unknown names and empty results are
         answers, not errors."""
     def search_batch(self, queries: list[Query]) -> Future[list[QueryResult]]:
         """Run up to 64 queries in one request; results keep their order."""
@@ -1951,6 +1971,18 @@ class AsyncClient:
         how many flags that description has now. The flag carries no scope:
         it counts for every client. Raises NotFoundError for a declaration
         without a description."""
+    def put_references(self, library: str, references: list[Reference]) -> Future[None]:
+        """Keep up to 64 references, each in place of the one of its id in
+        `library`, and index them: what search finds that pisa hasn't
+        compiled, such as a registry's entries. `library` is theirs alone:
+        no library of declarations. Raises ForbiddenError for a client with a
+        scope: references are changed outside any."""
+    def list_references(self, library: str) -> Future[list[ReferenceRev]]:
+        """The id and revision of each reference kept for `library`, for
+        whoever pushes them to compare with what it has."""
+    def delete_reference(self, library: str, id: str) -> Future[None]:
+        """Forget `library`'s reference `id`, if it has one. Raises
+        ForbiddenError for a client with a scope."""
 # End of AsyncClient.
 
 class Query(TypedDict, total=False):
@@ -1967,6 +1999,7 @@ class Query(TypedDict, total=False):
     limit: int
     include_sorried: NotRequired[bool]
     snapshots: SnapshotScope
+    references: bool
     format: Format
 
 Format = Literal["full", "text"]
@@ -1986,6 +2019,9 @@ class Flags(TypedDict):
     # `POST /declarations/{name}/flags`.
     description_flags: NotRequired[int]
 
+# A reference is a hit too: of kind `reference`, with its id as `name`, what
+# keeps it as `library`, no `module` or `signature`, and its `title`,
+# `summary` and `source_url`.
 class Hit(TypedDict):
     name: str
     kind: str
@@ -2012,6 +2048,22 @@ class QueryResult(TypedDict):
     warnings: NotRequired[list[str]]
     hints: NotRequired[list[str]]
     dense_pending: NotRequired[bool]
+
+# Something search finds that pisa hasn't compiled, such as a registry's
+# entry, as whoever keeps it pushes it.
+class Reference(TypedDict):
+    id: str
+    # Tells one state of it from another, e.g. the entry's version.
+    rev: str
+    title: str
+    summary: NotRequired[str]
+    # Lean names it is found by, e.g. its theorems'.
+    names: NotRequired[list[str]]
+    url: NotRequired[str]
+
+class ReferenceRev(TypedDict):
+    id: str
+    rev: str
 
 class Suggestion(TypedDict):
     name: str

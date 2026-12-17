@@ -48,8 +48,8 @@ use pisa_protocol::api::{
     StartSessionRequest, UpdateSnapshotRequest, VerifySnapshotRequest,
 };
 use pisa_protocol::search::{
-    FlagDescriptionRequest, FlagDescriptionResponse, GetDeclarationResponse, ResolveRequest,
-    ResolveResponse, SearchRequest, SearchResponse,
+    FlagDescriptionRequest, FlagDescriptionResponse, GetDeclarationResponse, PutReferencesRequest,
+    ReferencesResponse, ResolveRequest, ResolveResponse, SearchRequest, SearchResponse,
 };
 use reqwest::Url;
 use serde::Serialize;
@@ -72,8 +72,8 @@ pub use pisa_protocol::api::{
 };
 pub use pisa_protocol::scope::Scope;
 pub use pisa_protocol::search::{
-    DeclarationDetail, Description, Flags, Format, Hit, Query, QueryResult, Resolution,
-    SearchHealth, SnapshotScope, Suggestion,
+    DeclarationDetail, Description, Flags, Format, Hit, Query, QueryResult, Reference,
+    ReferenceRev, Resolution, SearchHealth, SnapshotScope, Suggestion,
 };
 
 const DEFAULT_TIMEOUT: u64 = 60;
@@ -688,6 +688,13 @@ impl Endpoint {
     async fn put<B: Serialize, T: DeserializeOwned>(&self, url: Url, body: &B) -> Result<T, Error> {
         let req = self.http.put(url).json(body);
         self.send(req, Repeat::Unsafe).await?.json()
+    }
+
+    /// A PUT whose success has no body, such as a 204.
+    async fn put_empty<B: Serialize>(&self, url: Url, body: &B) -> Result<(), Error> {
+        let req = self.http.put(url).json(body);
+        self.send(req, Repeat::Unsafe).await?.ok()?;
+        Ok(())
     }
 }
 
@@ -2013,6 +2020,45 @@ impl Client {
         let resp: FlagDescriptionResponse =
             self.endpoint.post_to(url, &req, Repeat::Unsafe).await?;
         Ok(resp.description_flags)
+    }
+
+    /// Keeps `references`, at most 64, of `library` for search to find, each
+    /// in place of the one of its id: what pisa hasn't compiled, such as a
+    /// registry's entries, which a [`Query`] finds with `references`. The
+    /// library is the references' own, not one of declarations. A client
+    /// with a scope may not: [`ErrorKind::Forbidden`].
+    pub async fn put_references(
+        &self,
+        library: &str,
+        references: Vec<Reference>,
+    ) -> Result<(), Error> {
+        let url = self.references_url(&[library])?;
+        let req = PutReferencesRequest { references };
+        self.endpoint.put_empty(url, &req).await
+    }
+
+    /// The id and revision of each reference kept for `library`, by id.
+    pub async fn list_references(&self, library: &str) -> Result<Vec<ReferenceRev>, Error> {
+        let url = self.references_url(&[library])?;
+        let resp: ReferencesResponse = self.endpoint.get(url).await?;
+        Ok(resp.references)
+    }
+
+    /// Forgets `library`'s reference `id`: search finds it no more. One that
+    /// isn't kept is gone already. A client with a scope may not:
+    /// [`ErrorKind::Forbidden`].
+    pub async fn delete_reference(&self, library: &str, id: &str) -> Result<(), Error> {
+        let url = self.references_url(&[library, id])?;
+        self.endpoint.delete_empty(url).await
+    }
+
+    /// `/references/` and `segments`.
+    fn references_url(&self, segments: &[&str]) -> Result<Url, Error> {
+        let mut url = self.endpoint.url("references")?;
+        url.path_segments_mut()
+            .map_err(|_| Error::Url(segments.join("/")))?
+            .extend(segments);
+        Ok(url)
     }
 
     /// `/declarations/` and `segments`, with `module` and the version.

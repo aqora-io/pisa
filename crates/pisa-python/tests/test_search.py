@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from pisa_client import Client, NotFoundError, PisaError
+from pisa_client import BadRequestError, Client, ForbiddenError, NotFoundError, PisaError
 
 ROOT = Path(__file__).parents[3]
 BIN = Path(os.environ.get("PISA_BIN_DIR", ROOT / "target" / "debug"))
@@ -162,6 +162,36 @@ def test_flag_description(url):
         client.flag_description("Real.sqrt_mul_sefl", "wrong", module="PisaSnap.s0")
     with pytest.raises(PisaError, match="a reason is 1 to 2000 characters"):
         client.flag_description("Matrix.trace_one", " ")
+
+
+def test_references(url):
+    client = Client(url)
+    reference = {"id": "e 1/2", "rev": "3", "title": "Euler's number is irrational",
+                 "names": ["Registry.e_irrational"], "url": "https://registry.example/e"}
+    assert client.put_references("registry", [reference]) is None
+    assert client.list_references("registry") == [{"id": "e 1/2", "rev": "3"}]
+
+    assert all(h["kind"] != "reference" for h in client.search(name="e 1/2")["hits"])
+    hit = client.search(name="e 1/2", references=True)["hits"][0]
+    assert (hit["kind"], hit["library"], hit["name"]) == ("reference", "registry", "e 1/2")
+    assert hit["title"] == "Euler's number is irrational"
+    assert hit["source_url"] == "https://registry.example/e"
+    assert client.search_batch([{"name": "e 1/2", "references": True}])[0]["hits"][0] == hit
+
+    with pytest.raises(BadRequestError, match="a library of declarations"):
+        client.put_references("Mathlib", [reference])
+    with pytest.raises(ValueError, match="invalid reference"):
+        client.put_references("registry", [{"id": "e"}])
+    # A client with a scope reads them and changes none.
+    scoped = Client(url, scope={"user": "py"})
+    assert scoped.list_references("registry") == [{"id": "e 1/2", "rev": "3"}]
+    with pytest.raises(ForbiddenError):
+        scoped.put_references("registry", [reference])
+    with pytest.raises(ForbiddenError):
+        scoped.delete_reference("registry", "e 1/2")
+
+    assert client.delete_reference("registry", "e 1/2") is None
+    assert client.list_references("registry") == []
 
 
 def test_version(url):

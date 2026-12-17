@@ -177,6 +177,9 @@ Search, on a server that searches:
 | `resolve(names, { snapshots? })` | Whether each name exists, with close names for those that don't |
 | `getDeclaration(name, { module? })` | A declaration with its description, dependencies and users |
 | `flagDescription(name, reason, { module? })` | Flags a declaration's description as wrong; returns its count of flags |
+| `putReferences(library, references)` | Keeps up to 64 references, which a query finds with `references: true`; refused with a scope |
+| `listReferences(library)` | The id and revision of each reference kept for a library |
+| `deleteReference(library, id)` | Forgets a reference; refused with a scope |
 
 ## Behaviour
 

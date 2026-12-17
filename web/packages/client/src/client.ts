@@ -35,10 +35,14 @@ import type {
   NamedRun,
   Pos,
   ProbeAt,
+  PutReferencesRequest,
   Query,
   QueryResult,
   RebuildSnapshotsRequest,
   RebuildSnapshotsResponse,
+  Reference,
+  ReferenceRev,
+  ReferencesResponse,
   Replaces,
   Resolution,
   ResolveResponse,
@@ -914,6 +918,31 @@ export class PisaClient {
     const body: FlagDescriptionRequest = { reason };
     const r = await this.call<FlagDescriptionResponse>("POST", ["declarations", name, "flags"], body, options, query);
     return r.description_flags;
+  }
+
+  /** Keeps `references`, at most 64, of `library` for search to find, each
+   *  in place of the one of its `id`: what pisa hasn't compiled, such as a
+   *  registry's entries, which a query finds with `references: true`. The
+   *  library is the references' own, not one of declarations. A client with
+   *  a scope may not: a `forbidden`. */
+  async putReferences(library: string, references: Reference[], options: RequestOptions = {}): Promise<void> {
+    const body: PutReferencesRequest = { references };
+    const r = await this.send("PUT", ["references", library], body, undefined, options.signal);
+    if (!r.ok) ok(r, await readJson(r));
+  }
+
+  /** The `id` and `rev` of each reference kept for `library`, by `id`. */
+  async listReferences(library: string, options: RequestOptions = {}): Promise<ReferenceRev[]> {
+    const r = await this.call<ReferencesResponse>("GET", ["references", library], undefined, options);
+    return r.references;
+  }
+
+  /** Forgets `library`'s reference `id`: search finds it no more. One that
+   *  isn't kept is gone already. A client with a scope may not: a
+   *  `forbidden`. */
+  async deleteReference(library: string, id: string, options: RequestOptions = {}): Promise<void> {
+    const r = await this.send("DELETE", ["references", library, id], undefined, undefined, options.signal);
+    if (!r.ok) ok(r, await readJson(r));
   }
 
   private checkSessionRequest(code: string, options: CheckSessionOptions): CheckSessionRequest {

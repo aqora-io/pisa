@@ -75,6 +75,29 @@ describe("PisaClient", () => {
     ]);
   });
 
+  it("keeps, lists and forgets references by their library", async () => {
+    const { client, sent } = recording((s) =>
+      s.method === "GET" ? json({ references: [{ id: "a/1", rev: "2" }] }) : new Response(null, { status: 204 }),
+    );
+    const reference = { id: "a/1", rev: "2", title: "Sharp right theorem", names: ["Palomar.sharp_right"] };
+    expect(await client.putReferences("palomar", [reference])).toBeUndefined();
+    expect(await client.listReferences("palomar")).toEqual([{ id: "a/1", rev: "2" }]);
+    expect(await client.deleteReference("palomar", "a/1")).toBeUndefined();
+    expect(sent).toMatchObject([
+      { url: "/api/references/palomar", method: "PUT", body: { references: [reference] } },
+      { url: "/api/references/palomar", method: "GET" },
+      { url: "/api/references/palomar/a%2F1", method: "DELETE" },
+    ]);
+  });
+
+  it("a scope's change to references is a forbidden error", async () => {
+    const error = { kind: "forbidden", message: "references are changed outside any scope" };
+    const { client } = recording(() => json({ error }, 403));
+    for (const refused of [client.putReferences("palomar", []), client.deleteReference("palomar", "a")]) {
+      await expect(refused).rejects.toSatisfy((e) => isPisaError(e, "forbidden"));
+    }
+  });
+
   it("sends positions only when there are some", async () => {
     const { client, sent } = recording(() => json({ results: [] }));
     await client.check("x", { detail: ["terms"], at: [{ line: 2, column: 4 }] });

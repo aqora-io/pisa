@@ -661,7 +661,8 @@ async fn serve(t: &Loaded, snapshots: Option<&str>) -> std::net::SocketAddr {
     serve_flagged(t, snapshots, flags).await
 }
 
-/// [`serve`], keeping description flags in `flags`.
+/// [`serve`], keeping description flags in `flags`, and references in a
+/// database of its own.
 async fn serve_flagged(
     t: &Loaded,
     snapshots: Option<&str>,
@@ -672,6 +673,7 @@ async fn serve_flagged(
     let mut engine = Engine::open(q, &t.env_id, symbols, None).await.unwrap();
     engine.snapshots = snapshots.map(str::to_string);
     engine.description_flags = Some(flags);
+    engine.references = Some(References::new(Db::memory().await));
     let search = pisa_search::server::Search::ready(Arc::new(engine), Versions::default(), None);
     let app = pisa_search::server::router(search);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1059,6 +1061,34 @@ async fn rust_client() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), Some(ErrorKind::NotFound));
+
+    let entry = Reference {
+        id: "e 1/2".into(),
+        rev: "1".into(),
+        title: "Cyclicity of the trace".into(),
+        ..Default::default()
+    };
+    c.put_references("registry", vec![entry]).await.unwrap();
+    let kept = c.list_references("registry").await.unwrap();
+    let kept: Vec<(&str, &str)> = (kept.iter())
+        .map(|r| (r.id.as_str(), r.rev.as_str()))
+        .collect();
+    assert_eq!(kept, [("e 1/2", "1")]);
+    let asked = Query {
+        name: Some("e 1/2".into()),
+        references: true,
+        ..Default::default()
+    };
+    let found = &c.search(&asked).await.unwrap().hits[0];
+    assert_eq!(
+        (found.kind.as_str(), found.library.as_str()),
+        ("reference", "registry")
+    );
+    assert_eq!(found.title.as_deref(), Some("Cyclicity of the trace"));
+    c.delete_reference("registry", "e 1/2").await.unwrap();
+    assert!(c.list_references("registry").await.unwrap().is_empty());
+    let err = c.put_references("Mathlib", Vec::new()).await.unwrap_err();
+    assert_eq!(err.kind(), Some(ErrorKind::BadRequest));
 
     let pinned = c.clone().with_version("other");
     let err = pinned.search(&Query::default()).await.unwrap_err();

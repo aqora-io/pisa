@@ -1108,7 +1108,7 @@ impl Base {
     #[pyo3(signature = (
         text = None, *, description = None, latex = None, pattern = None, goal = None,
         name = None, consts = None, libraries = None, kinds = None, limit = 5,
-        include_sorried = None, snapshots = None, format = None
+        include_sorried = None, snapshots = None, references = false, format = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn search<'py>(
@@ -1126,6 +1126,7 @@ impl Base {
         limit: usize,
         include_sorried: Option<bool>,
         snapshots: Option<Bound<'py, PyAny>>,
+        references: bool,
         format: Option<String>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let inner = self.inner.clone();
@@ -1152,7 +1153,7 @@ impl Base {
             limit,
             include_sorried,
             snapshots,
-            references: false,
+            references,
             format,
         };
         self.call(py, async move { inner.search(&query).await })
@@ -1220,6 +1221,47 @@ impl Base {
                 .flag_description(&name, &reason, module.as_deref())
                 .await
         })
+    }
+
+    fn put_references<'py>(
+        &self,
+        py: Python<'py>,
+        library: String,
+        references: Vec<Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let inner = self.inner.clone();
+        let references = references
+            .iter()
+            .map(|r| {
+                serde_json::from_value(from_py(r.as_any())?)
+                    .map_err(|e| PyValueError::new_err(format!("invalid reference: {e}")))
+            })
+            .collect::<PyResult<Vec<pisa_client::Reference>>>()?;
+        self.call(py, async move {
+            inner.put_references(&library, references).await
+        })
+    }
+
+    fn list_references<'py>(
+        &self,
+        py: Python<'py>,
+        library: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let inner = self.inner.clone();
+        self.call(py, async move { inner.list_references(&library).await })
+    }
+
+    fn delete_reference<'py>(
+        &self,
+        py: Python<'py>,
+        library: String,
+        id: String,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let inner = self.inner.clone();
+        self.call(
+            py,
+            async move { inner.delete_reference(&library, &id).await },
+        )
     }
 }
 

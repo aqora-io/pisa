@@ -121,6 +121,19 @@ describe.skipIf(qdrant === undefined)("search", () => {
     });
   });
 
+  it("keeps references, which a query finds when it asks", async () => {
+    const reference = { id: "e 1/2", rev: "3", title: "Euler's number is irrational" };
+    await client.putReferences("registry", [reference]);
+    expect(await client.listReferences("registry")).toEqual([{ id: "e 1/2", rev: "3" }]);
+    expect((await client.search({ name: "e 1/2" })).hits.map((h) => h.kind)).not.toContain("reference");
+    const { hits } = await client.search({ name: "e 1/2", references: true });
+    expect(hits[0]).toMatchObject({ kind: "reference", library: "registry", name: "e 1/2", title: reference.title });
+    const scoped = new PisaClient({ url: client.url, scope: { user: "ts" } });
+    expect(await scoped.deleteReference("registry", "e 1/2").catch((e: unknown) => e)).toMatchObject({ kind: "forbidden" });
+    await client.deleteReference("registry", "e 1/2");
+    expect(await client.listReferences("registry")).toEqual([]);
+  });
+
   it("searches only its version, and refuses snapshots it doesn't search", async () => {
     expect(await client.search({ description: "trace" }, { version: envId }).then((r) => r.hits.length > 0)).toBe(true);
     expect(await client.search({ description: "trace" }, { version: "other" }).catch((e: unknown) => e)).toMatchObject({
