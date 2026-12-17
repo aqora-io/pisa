@@ -3,6 +3,40 @@
 pisa follows [semantic versioning](https://semver.org). Each release lists
 what changed for those who run pisa and for those who call it.
 
+## [1.2.0]
+
+References in search.
+
+- **References.** Search finds what pisa hasn't compiled, such as a
+  registry's entries, beside its declarations: see
+  [References](docs/search.md#references).
+  - `PUT /references/{library}` keeps up to 64, each with an `id`, a `rev`
+    and a `title`; `GET /references/{library}` lists what is kept; and
+    `DELETE /references/{library}/{id}` forgets one. A `PUT` or a `DELETE`
+    within a scope is a 403 `forbidden`, so a gateway that always sends a
+    scope lets no caller change them.
+  - A query finds them with `references: true`, as hits of kind
+    `reference`, and alone with `kinds: ["reference"]` too. Without
+    `references: true`, no query returns one.
+  - The database keeps them, with their vectors, in a new table,
+    `search_references`. Every server brings its collection in step with
+    it as its index opens and every 6 hours, so a new version's collection
+    has them without embedding them again.
+  - The Rust and Python clients have `put_references`, `list_references`
+    and `delete_reference`, and TypeScript `putReferences`,
+    `listReferences` and `deleteReference`. Python's `search` takes
+    `references=True`.
+- **Behaviour changes.**
+  - pisa itself now answers `forbidden` for a scope's change to references,
+    as it does for a scope without an editable group that would queue a
+    job.
+  - Rust's `Query` has a new field, `references`: a struct literal without
+    `..Default::default()` needs it.
+- **Upgrading.**
+  - Upgrade the servers before anything pushes references or asks for
+    them: a 1.1.0 server answers `/references/…` with a 404, and ignores a
+    query's `references`.
+
 ## [1.1.0]
 
 Scopes of several groups.

@@ -184,8 +184,10 @@ does the same for each item. Every other failure is raised, with the API's
   proof search is an ordinary dead end. `capacity`, `unavailable` and
   `worker_lost` reach the caller once the client's retries have run out:
   retry later.
-- `unauthorized` and `forbidden` come from a gateway in front of pisa,
-  never from pisa itself (see [Headers](#headers)). They aren't sent again.
+- `unauthorized` comes from a gateway in front of pisa, never from pisa
+  itself (see [Headers](#headers)). So does `forbidden`, except for what
+  pisa refuses a scope: queueing a job without an editable group, or
+  changing search's references. Neither is sent again.
 - Rust's `ErrorKind` is `#[non_exhaustive]`: more kinds may come in a minor
   release, so a `match` on one needs a `_` arm.
 

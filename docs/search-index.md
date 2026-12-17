@@ -151,7 +151,7 @@ variable ([Configuration](configuration.md) lists every setting):
 | `PISA_SEARCH_QDRANT` | `--qdrant` | none | Qdrant's REST URL; without it the server doesn't search |
 | `PISA_SEARCH_VERSION` | `--version` | none; required with `--qdrant` | The version whose loaded bundle to serve, the bundle's `env_id` |
 | `PISA_SEARCH_QDRANT_KEY_ENV` | `--qdrant-key-env` | none | The environment variable that holds Qdrant's API key |
-| `PISA_SEARCH_EMBEDDER` | `--embedder` | none: no dense lane | Embeds queries and snapshot declarations: a TEI URL, or `openai+<base url>?model=<model>[&key_env=<VAR>]` |
+| `PISA_SEARCH_EMBEDDER` | `--embedder` | none: no dense lane | Embeds queries, snapshot declarations and references: a TEI URL, or `openai+<base url>?model=<model>[&key_env=<VAR>]` |
 | `PISA_SEARCH_SYMBOLS` | `--symbols` | the built-in `search/symbols.toml` | The symbol dictionary |
 | `PISA_SEARCH_SNAPSHOTS` | `--snapshots` | `true` | Whether to search the workers' snapshots |
 | `PISA_SEARCH_SNAPSHOT_VERSION` | `--snapshot-version` | `--version` | The worker version whose snapshots to search |

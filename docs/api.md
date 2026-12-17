@@ -77,6 +77,9 @@ regenerate it and the TypeScript types made from it.
 | `POST` | `/resolve` | Check that names exist | [Search](search.md#api) |
 | `GET` | `/declarations/{name}` | A declaration's details | [Search](search.md#api) |
 | `POST` | `/declarations/{name}/flags` | Flag a declaration's description | [Search](search.md#api) |
+| `PUT` | `/references/{library}` | Keep references for search to find | [References](search.md#references) |
+| `GET` | `/references/{library}` | The references kept for a library | [References](search.md#references) |
+| `DELETE` | `/references/{library}/{id}` | Forget a reference | [References](search.md#references) |
 | `GET` | `/jobs/{id}` | An async request's answer | [Async requests](#async-requests-and-jobs) |
 | `DELETE` | `/jobs/{id}` | Cancel an async request | [Async requests](#async-requests-and-jobs) |
 | `GET` | `/environments` | Every version a worker has registered | [`GET /environments`](#get-environments) |
@@ -217,10 +220,14 @@ Documents answer synchronously only: they don't take `Prefer`.
   description, flags, dependencies and users.
 - `POST /declarations/{name}/flags`: `{reason}` → `{version,
   description_flags}`.
+- `PUT /references/{library}`: `{references: [{id, rev, title, summary?,
+  names?, url?}]}` → 204. `GET /references/{library}` → `{references:
+  [{id, rev}]}`. `DELETE /references/{library}/{id}` → 204. A `PUT` or a
+  `DELETE` within a scope is a 403 `forbidden`.
 
 A server searches only when it is given Qdrant and a version
 (`PISA_SEARCH_QDRANT` and `PISA_SEARCH_VERSION`). On a server without
-search, these four endpoints answer 404 `not_found` ("this server doesn't
+search, these endpoints answer 404 `not_found` ("this server doesn't
 search"). On a server with search, they answer 503 `unavailable` until the
 index is open in Qdrant, while the rest of the API works, and `/health`'s
 `search.error` says why. A request that names another version than search
@@ -360,6 +367,9 @@ pair  = key "=" value
   creates nothing. A request that would queue a job is a 403 `forbidden`,
   and `POST /check/batch` reports `forbidden` in each item's `error`, as it
   does other item errors. No run name resolves.
+- **References** are outside every scope: search's
+  [references](search.md#references) are the same for all, and a request
+  with any scope that would keep or forget one is a 403 `forbidden`.
 - **Label edits.** `PATCH /snapshots/{id}` can't set or remove a key of any
   editable group (a 400), and can set a key of a read-only group. So under
   `org=7,user=42; readonly public=true`, setting `public=true` on a snapshot
@@ -502,10 +512,11 @@ kind is an `Error::Server` with its `kind`, `status`, `message` and
 | `conflict` | 409 | What the request names has moved on; see [Conflicts](#conflicts) | `ConflictError` | `isConflictError` |
 | `internal` | 500 | A bug | `InternalError` | `isPisaError(e, "internal")` |
 | `unauthorized` | 401 | A gateway in front of the server refused the request's credentials: none, or not valid | `UnauthorizedError` | `isPisaError(e, "unauthorized")` |
-| `forbidden` | 403 | A gateway in front of the server knows the caller, and refuses the request | `ForbiddenError` | `isPisaError(e, "forbidden")` |
+| `forbidden` | 403 | A gateway in front of the server knows the caller, and refuses the request; or the request's scope may not do it (see [Scopes](#scopes)) | `ForbiddenError` | `isPisaError(e, "forbidden")` |
 
-pisa itself has no authentication and never answers `unauthorized` or
-`forbidden`; they are for a gateway in front of it (see
+pisa itself has no authentication: it never answers `unauthorized`, and
+answers `forbidden` only for what a request's scope may not do. Otherwise
+they are for a gateway in front of it (see
 [Security](operations.md#security)), which answers in pisa's shape so that
 the clients read them. No client sends such a request again.
 

@@ -263,7 +263,9 @@ be read. The full schema is in [GET /health](api.md#get-health).
   (see [Loading](search-index.md#loading)); the server that leads the
   snapshot index puts the snapshots' declarations back from the database,
   which keeps their descriptions and vectors, as it takes the lead and
-  every 6 hours.
+  every 6 hours. Every server puts search's
+  [references](search.md#references) back from the database too, as it
+  opens its index and every 6 hours.
 - **Compose** keeps its data in named volumes, `postgres-data`,
   `garage-meta`, `garage-data` and `qdrant-data`, which
   `docker compose down -v` deletes.
@@ -274,16 +276,20 @@ them: [Retention](snapshots.md#retention).
 ## Security
 
 - **No authentication.** pisa checks no credentials: whoever reaches a
-  server can check code, create and delete snapshots, accept runs and read
-  every record. Keep the servers on a private network, and put your own
-  authentication in front of them.
+  server can check code, create and delete snapshots, accept runs, read
+  every record and change search's references. Keep the servers on a
+  private network, and put your own authentication in front of them.
 - **Scopes aren't access control.** A client sends its own `Pisa-Scope`
   (see [Scopes](api.md#scopes)). To keep tenants apart, have your proxy set
   the header from the identity it authenticated, replacing any the client
-  sent. Description flags ignore scopes and record nobody's identity. The
-  proxy also decides which read-only groups a client may add to its own: a
-  tenant's own group, say `org=7,user=42`, and `readonly public=true` for
-  what tenants publish with that label. As it builds the header, it must:
+  sent. Description flags ignore scopes and record nobody's identity. A
+  change to search's [references](search.md#references) is refused to
+  every scope, so a proxy that always sets one keeps its callers from
+  changing them, and whoever pushes them reaches the servers behind it.
+  The proxy also decides which read-only groups a client may add to its
+  own: a tenant's own group, say `org=7,user=42`, and
+  `readonly public=true` for what tenants publish with that label. As it
+  builds the header, it must:
   - refuse a `;` or a `,` in each value it puts there, such as a user's id
     from a token: either one starts another group or pair, which can be
     another tenant's;
@@ -321,10 +327,11 @@ them: [Retention](snapshots.md#retention).
   the server that leads the snapshot index sends each snapshot
   declaration, its name, signature and docstring but not its proof, to
   that model's provider, Anthropic or OpenAI. The embedder, Scaleway's by
-  default in Compose and the chart, receives search queries and, while
-  snapshots are searched, their declarations' signatures, docstrings and
-  descriptions. `/health`'s `search.describe_model` names the model, or is
-  `null` when none gets snapshot code. What goes where:
+  default in Compose and the chart, receives search queries, the
+  references pushed to search and, while snapshots are searched, their
+  declarations' signatures, docstrings and descriptions. `/health`'s
+  `search.describe_model` names the model, or is `null` when none gets
+  snapshot code. What goes where:
   [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model).
 - **Queries can leave the deployment.** With
   `PISA_SEARCH_QUERY_DESCRIBE_MODEL` set, every server sends the queries it

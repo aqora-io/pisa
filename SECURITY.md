@@ -23,8 +23,9 @@ pisa runs code that its callers send, so its workers are built to contain it:
 What it leaves to you:
 
 - **Authentication.** pisa has none. Anyone who reaches a server can check
-  code, create and delete snapshots, and read every scope's records by
-  naming its scope. Put the servers behind your own gateway.
+  code, create and delete snapshots, read every scope's records by naming
+  its scope, and change what search finds as references. Put the servers
+  behind your own gateway.
 - **Privileged workers.** Bubblewrap and cgroups need privileged containers,
   as Compose and the chart run them. Run workers on nodes kept for them.
 - **Model providers.** With a describe model configured, snapshot search

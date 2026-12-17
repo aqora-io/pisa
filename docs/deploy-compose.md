@@ -148,7 +148,7 @@ passes to the servers or workers, which
 | `COMPOSE_PROFILES` | none | Compose's own: profiles to enable, e.g. `search` |
 | `PISA_SEARCH_QDRANT` | empty | Qdrant's URL, `http://qdrant:6333` with the `search` profile; empty, the servers don't search |
 | `PISA_SEARCH_VERSION` | `v4.36.0-54500a67` | The version of the loaded bundle |
-| `PISA_SEARCH_EMBEDDER` | `openai+https://api.scaleway.ai/v1?model=qwen3-embedding-8b&key_env=SCW_SECRET_KEY` | The embedding server for queries and snapshot declarations; it must serve the model that embedded the bundle |
+| `PISA_SEARCH_EMBEDDER` | `openai+https://api.scaleway.ai/v1?model=qwen3-embedding-8b&key_env=SCW_SECRET_KEY` | The embedding server for queries, snapshot declarations and references; it must serve the model that embedded the bundle |
 | `SCW_SECRET_KEY` | empty | The Scaleway key the default embedder reads |
 | `PISA_SEARCH_DESCRIBE_MODEL` | empty | A Claude or OpenAI model that describes snapshot declarations for search, which sends their code to that provider (see [What snapshot search sends to a model](search.md#what-snapshot-search-sends-to-a-model)) |
 | `PISA_SEARCH_QUERY_DESCRIBE_MODEL` | empty | A Claude or OpenAI model that describes queries written in LaTeX or Lean before they are embedded, which sends those queries to that provider (see [Describing formal queries](search.md#describing-formal-queries)) |

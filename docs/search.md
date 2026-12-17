@@ -4,9 +4,9 @@ Search finds Mathlib, Physlib and CSLib declarations from a description,
 LaTeX, a Lean pattern or goal, or a partial or misspelled name. It is meant for
 agents that know what they need but not what it is called. This page is for
 those who call it: how it runs and ranks, where its descriptions come from,
-the API, searching snapshots, what snapshot search sends to a model, and the
-imports a hit needs. Loading, building and publishing an index is in
-[Search indexes](search-index.md).
+the API, searching snapshots, what snapshot search sends to a model,
+references, which pisa hasn't compiled, and the imports a hit needs. Loading,
+building and publishing an index is in [Search indexes](search-index.md).
 
 Its index is built from the same pinned project as the workers, and every
 response carries that project's version as `version`, so the declarations it
@@ -151,8 +151,9 @@ results are answers, not errors.
 | `POST /resolve` | Says whether names exist, with close names for those that don't |
 | `GET /declarations/{name}` | Returns one declaration's details |
 | `POST /declarations/{name}/flags` | Flags its description as wrong |
+| `PUT /references/{library}`, `GET /references/{library}`, `DELETE /references/{library}/{id}` | Keep, list and forget [references](#references) |
 
-Each request may name a `version` (a query parameter for the two
+Each of the first four may name a `version` (a query parameter for the two
 `/declarations` endpoints): the index's version or its snapshots', or an alias
 of one. Any other is a 404 `not_found`. A request that names none gets the
 index, whatever the server's default version.
@@ -179,6 +180,7 @@ different lanes, and more fields mean better fusion.
 | `limit` | Hits to return: 5 by default, at most 50 (a larger one is cut to 50) |
 | `include_sorried` | Also return declarations that depend on `sorry`, flagged; by default only when `snapshots` is set |
 | `snapshots` | Snapshots to search too: `"none"` (the default), `"all"` or `{"labels": {…}}`; see [Snapshots in search](#snapshots-in-search) |
+| `references` | Also find [references](#references), whatever `libraries` and `kinds` say; `false` by default. With it, `kinds: ["reference"]` finds them alone |
 | `format` | `"full"` (the default) or `"text"` |
 
 ```sh
@@ -220,6 +222,9 @@ Each hit carries:
   the start of the value, and the summary;
 - for a snapshot declaration, `snapshot_ids`, `status` and `verified` (see
   [Snapshots in search](#snapshots-in-search)).
+
+A [reference](#references) is a hit too, of kind `reference`, with the fields
+that apply to it.
 
 A `libraries` or `kinds` filter matches case-insensitively; an unknown one is
 a 400 that lists the known ones. `snapshots` on a server that doesn't search
@@ -466,6 +471,90 @@ work, leaves your deployment. With it unset, no query goes to a model.
 - **Turning it off.** Leave `PISA_SEARCH_QUERY_DESCRIBE_MODEL` empty (the
   chart's `search.queryDescribeModel`), restart the servers, and check
   `/health`.
+
+## References
+
+Search also finds what pisa hasn't compiled, when a query asks: references,
+such as the entries of a registry of formalized results. Whoever keeps them
+pushes them to pisa, which embeds, keeps and indexes them beside the
+declarations, so one query ranks both.
+
+A reference is of a `library` of its own, e.g. `palomar`:
+
+```json
+{"id": "000062", "rev": "3", "title": "The sharp right theorem",
+ "summary": "The bound is attained exactly when …",
+ "names": ["Palomar.sharp_right_theorem"],
+ "url": "https://registry.example/000062"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | What it is called in its library; a hit's `name` |
+| `rev` | Tells one state of it from another, e.g. the entry's version |
+| `title` | What it states, in a line |
+| `summary` | What it states, in words; optional |
+| `names` | Lean names it is found by, e.g. its theorems'; optional |
+| `url` | Where it is read; optional, a hit's `source_url` |
+
+| Endpoint | What it does |
+| --- | --- |
+| `PUT /references/{library}` | `{references: [Reference]}` → 204: keeps up to 64, each in place of the one of its `id` |
+| `GET /references/{library}` | → `{references: [{id, rev}]}`: what is kept, by `id` |
+| `DELETE /references/{library}/{id}` | → 204: forgets one; one that isn't kept is gone already |
+
+```sh
+curl -s -X PUT localhost:8000/references/palomar -H 'content-type: application/json' -d '{
+  "references": [{"id": "000062", "rev": "3", "title": "The sharp right theorem"}]
+}'
+curl -s localhost:8000/search -H 'content-type: application/json' -d '{
+  "queries": [{"description": "sharp right theorem", "references": true}]
+}'
+```
+
+- **Pushing.** A pusher asks what is kept, sends the references whose `rev`
+  differs from its own, and deletes those it no longer has. A `PUT` is
+  answered once its references are indexed. One that fails, a 503
+  `unavailable`, keeps none of its references: send it again.
+- **The library** is the references' own. One named as a library of
+  declarations, or `PisaSnap`, is a 400, and so is a reference without an
+  `id`, a `rev` or a `title`.
+- **Outside any scope.** References are the same in every scope, so a `PUT`
+  or a `DELETE` with a `Pisa-Scope` is a 403 `forbidden`. A gateway that
+  stamps a scope on every request thus lets no caller change them, and
+  whoever pushes them reaches pisa directly. A `GET` answers in any scope.
+- **Finding them.** A query finds references only with `references: true`,
+  which adds every library's to what it searches; `libraries` and `kinds`
+  filter declarations alone. So `kinds: ["reference"]`, which no
+  declaration is, finds references alone; without `references: true` it is
+  a 400. Without `references: true`, no reference is returned, by any
+  field. `/resolve` and `GET /declarations/{name}` know none.
+- **A hit** has `kind: "reference"`, the reference's `library`, its `id` as
+  `name`, its `title`, the start of its `summary`, the library as
+  `description_source`, and its `url` as `source_url`; `module` and
+  `signature` are empty. Its `text` has the title where a signature is, and
+  says that it is a reference, which pisa hasn't checked and code can't
+  import.
+- **Ranking.** The lexical lane matches a reference's title, summary, id and
+  names; the name lane its id and names; and the dense lane its title,
+  summary and names, in at most 2,000 characters. It has no constants, so
+  the structural lane doesn't find it, and its prior is a snapshot
+  declaration's.
+- **Kept in the database**, with its vector. Each server brings its
+  collection in step with the database as its index opens and every 6
+  hours: it writes the points it lacks, from the vectors kept, and deletes
+  those of references that are gone. So a new version's collection gets
+  them without `pisa-search load`, and they are embedded again only when
+  the embedding model changes. Without an embedder they have no vector,
+  and the other lanes find them.
+- **Not checked.** A reference is its pusher's word: pisa compiles nothing
+  of it, and reads neither its `url` nor what is there.
+- **What is sent.** The embedder (`PISA_SEARCH_EMBEDDER`) receives each
+  reference's title, summary and names. No reference goes to a describe
+  model.
+- **From a client.** `put_references`, `list_references` and
+  `delete_reference`, and `references` on a query; `putReferences`,
+  `listReferences` and `deleteReference` in TypeScript.
 
 ## Imports
 
