@@ -2631,9 +2631,11 @@ export interface components {
              * @description Also find references (default: no): what pisa hasn't compiled, kept
              *     with `PUT /references/{library}`, such as a registry's entries, ranked
              *     among the declarations. `libraries` and `kinds` restrict the
-             *     declarations only. A reference's hit has the `kind` `reference`, its
-             *     library in `library`, its id in `name`, a `title`, and no `module` or
-             *     `signature`: pisa hasn't checked it, and code can't import it.
+             *     declarations only, so `kinds: ["reference"]`, which no declaration
+             *     is, leaves the references alone. A reference's hit has the `kind`
+             *     `reference`, its library in `library`, its id in `name`, a `title`,
+             *     and no `module` or `signature`: pisa hasn't checked it, and code
+             *     can't import it.
              */
             references?: boolean;
             /**

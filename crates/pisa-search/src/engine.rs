@@ -333,7 +333,8 @@ impl Engine {
     }
 
     /// Spells a query's library and kind filters as the index does, matching
-    /// case-insensitively, and checks its snapshot scope.
+    /// case-insensitively, and checks its snapshot scope. `reference` is a
+    /// kind too, of a query that asks for references.
     pub fn check_filters(&self, q: &mut Query) -> Result<(), String> {
         match &q.snapshots {
             SnapshotScope::None => {}
@@ -351,7 +352,9 @@ impl Engine {
         if self.snapshots.is_some() {
             libraries.push(&snapshot_library);
         }
-        let kinds: Vec<&String> = self.manifest.kinds.iter().collect();
+        let reference = REFERENCE.to_string();
+        let mut kinds: Vec<&String> = self.manifest.kinds.iter().collect();
+        kinds.push(&reference);
         for (wanted, known, what) in [
             (&mut q.libraries, &libraries, "library"),
             (&mut q.kinds, &kinds, "kind"),
@@ -370,6 +373,9 @@ impl Engine {
             return Err(format!(
                 "library {snapshot_library} needs snapshots: \"all\" or labels"
             ));
+        }
+        if !q.references && q.kinds.contains(&reference) {
+            return Err(format!("kind {reference} needs references: true"));
         }
         Ok(())
     }

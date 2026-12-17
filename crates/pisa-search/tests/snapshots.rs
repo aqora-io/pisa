@@ -1849,6 +1849,18 @@ async fn a_query_that_asks_finds_references_among_declarations() {
     let hits = search(&e, restricted).await;
     assert!(has(&hits, "c1") && has(&hits, "Nat.add_comm"), "{hits:?}");
 
+    // The kind `reference` is no declaration's: references alone.
+    let mut alone = Query {
+        kinds: vec!["Reference".into()],
+        ..about.clone()
+    };
+    e.check_filters(&mut alone).unwrap();
+    assert_eq!(alone.kinds, ["reference"]);
+    assert_eq!(names(&search(&e, alone.clone()).await), ["c1", "m1"]);
+    alone.references = false;
+    let refused = e.check_filters(&mut alone).unwrap_err();
+    assert!(refused.contains("references: true"), "{refused}");
+
     // By the names it is about, and by its id.
     let named = asking(Query {
         name: Some("Registry.add_comutes".into()),
