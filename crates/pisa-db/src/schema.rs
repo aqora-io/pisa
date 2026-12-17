@@ -89,6 +89,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    search_references (library, id) {
+        library -> Text,
+        id -> Text,
+        rev -> Text,
+        record -> Jsonb,
+    }
+}
+
+diesel::table! {
     amendments (version, entry) {
         version -> Text,
         entry -> Text,

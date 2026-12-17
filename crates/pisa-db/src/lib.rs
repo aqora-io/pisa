@@ -9,5 +9,6 @@ pub mod description_flags;
 pub mod environments;
 pub mod queue;
 pub mod records;
+pub mod references;
 mod schema;
 pub mod scope;

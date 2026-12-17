@@ -168,11 +168,16 @@ pub(crate) mod pg {
         use super::*;
         include!("queries/environments.rs");
     }
+    mod references {
+        use super::*;
+        include!("queries/references.rs");
+    }
     pub(crate) use catalog::*;
     pub(crate) use description_flags::*;
     pub(crate) use environments::*;
     pub(crate) use queue::*;
     pub(crate) use records::*;
+    pub(crate) use references::*;
 }
 
 pub(crate) mod sqlite {
@@ -299,9 +304,14 @@ pub(crate) mod sqlite {
         use super::*;
         include!("queries/environments.rs");
     }
+    mod references {
+        use super::*;
+        include!("queries/references.rs");
+    }
     pub(crate) use catalog::*;
     pub(crate) use description_flags::*;
     pub(crate) use environments::*;
     pub(crate) use queue::*;
     pub(crate) use records::*;
+    pub(crate) use references::*;
 }
