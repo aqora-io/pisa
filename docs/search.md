@@ -552,6 +552,8 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
   the embedding model changes. Without an embedder they have no vector,
   and the other lanes find them; a server that has one embeds them when
   it next brings its collection in step.
+  A push or a delete that crosses a pass on the same reference can leave
+  its point as the pass read it, until the next pass.
 - **Not checked.** A reference is its pusher's word: pisa compiles nothing
   of it, and reads neither its `url` nor what is there.
 - **What is sent.** The embedder (`PISA_SEARCH_EMBEDDER`) receives each

@@ -36,6 +36,11 @@ References in search.
   - Upgrade the servers before anything pushes references or asks for
     them: a 1.1.0 server answers `/references/…` with a 404, and ignores a
     query's `references`.
+  - A 1.1.0 server that reads a collection with references, during a
+    rollout or after a rollback, returns none of them, but takes a
+    reference's `id` for a declaration's name where a query names one.
+    Delete the references before running 1.1.0 on that collection for
+    long.
 
 ## [1.1.0]
 
