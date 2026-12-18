@@ -117,9 +117,12 @@ pub struct PointPayload {
     pub has_heads: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<String>,
-    /// For a reference: the declarations it is about, by name.
+    /// For a reference: the declarations it is about, by name, and the
+    /// embedding model of its dense vector, if it has one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl PointPayload {
@@ -203,11 +206,12 @@ pub fn point(
 /// The point of `library`'s reference `r`: a declaration's payload, with its
 /// id as the name and its title and summary as the description; its words
 /// in the lexical vector, the id and the names as a declaration's name is;
-/// their trigrams; and `dense` if it has one.
+/// their trigrams; and `dense`, its vector with the model that made it, if
+/// it has one.
 pub fn reference_point(
     library: &str,
     r: &Reference,
-    dense: Option<&[f32]>,
+    dense: Option<(&str, &[f32])>,
     field_stats: &BTreeMap<String, f32>,
 ) -> Value {
     let payload = PointPayload {
@@ -226,6 +230,7 @@ pub fn reference_point(
         pagerank: 1.0,
         rev: Some(r.rev.clone()),
         names: r.names.clone(),
+        model: dense.map(|(model, _)| model.to_string()),
         ..Default::default()
     };
     let names: Vec<&str> = std::iter::once(&r.id)
@@ -239,7 +244,7 @@ pub fn reference_point(
         ("statement", tokens(&r.summary).join(" ")),
     ];
     let mut vector = serde_json::Map::new();
-    if let Some(v) = dense {
+    if let Some((_, v)) = dense {
         vector.insert("dense".into(), json!(v));
     }
     let sparse: [(&str, Sparse); 2] = [
@@ -394,7 +399,7 @@ mod tests {
             names: vec!["Palomar.sharp_right".into()],
             url: Some("https://registry.test/000062".into()),
         };
-        let v = reference_point("palomar", &r, Some(&[1.0]), &BTreeMap::new());
+        let v = reference_point("palomar", &r, Some(("words", &[1.0])), &BTreeMap::new());
         assert_eq!(v["id"], reference_id("palomar", "000062"));
         let p: PointPayload = serde_json::from_value(v["payload"].clone()).unwrap();
         assert_eq!(
@@ -402,6 +407,7 @@ mod tests {
             ("reference", "reference", "palomar")
         );
         assert_eq!((p.name.as_str(), p.rev.as_deref()), ("000062", Some("3")));
+        assert_eq!(p.model.as_deref(), Some("words"));
         assert_eq!((&p.source_url, &p.names), (&r.url, &r.names));
         let informal = p.informal.unwrap();
         assert_eq!(informal.informal_name, "Sharp right theorem");

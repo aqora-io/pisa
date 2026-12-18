@@ -1739,6 +1739,55 @@ async fn a_reference_of_another_model_is_embedded_again() {
     s.done(e).await;
 }
 
+/// A reference pushed to a server that embeds nothing has no vector. A
+/// server that embeds makes it, though the point is at the reference's
+/// revision.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_without_a_vector_is_embedded_by_a_server_that_can() {
+    let Some(s) = setup().await else { return };
+    // A database of the test's own: every server embeds what any library
+    // has without a vector.
+    let db = Db::memory().await;
+    let store = References::new(db.clone());
+    let library = registry(&s);
+    let mut without = s.open().await;
+    without.embedder = None;
+    without.references = Some(store.clone());
+    references::put(&without, &library, vec![reference("a", "1", "Doubling")])
+        .await
+        .unwrap();
+    let with_vector = async || -> usize {
+        let filter = json!({"must": [
+            {"key": "library", "match": {"value": library}},
+            {"has_vector": "dense"},
+        ]});
+        let collection = points::collection(&s.env_id);
+        let found = s.q.scroll(&collection, filter, json!(false), 10, None);
+        found.await.unwrap().0.len()
+    };
+    // In step, for a server that can't embed.
+    references::reconcile(&without).await.unwrap();
+    assert_eq!(with_vector().await, 0);
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 0);
+
+    let e = keeping(&s, &db).await;
+    references::reconcile(&e).await.unwrap();
+    assert_eq!(s.mocks.embedded.lock().unwrap()[0], ["Doubling"]);
+    assert_eq!(with_vector().await, 1);
+    let kept = store.get(&library, &["a".to_string()]).await.unwrap();
+    let kept: references::Record = serde_json::from_value(kept[0].record.clone()).unwrap();
+    assert_eq!(kept.model.as_deref(), Some(MODEL));
+    assert!(kept.vector.is_some());
+    // In step now, for both: nothing is embedded, and the vector stays.
+    references::reconcile(&e).await.unwrap();
+    references::reconcile(&without).await.unwrap();
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(with_vector().await, 1);
+
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+}
+
 /// A query that doesn't ask for references finds none: what it found before
 /// one was pushed.
 #[tokio::test(flavor = "multi_thread")]

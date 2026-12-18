@@ -71,12 +71,12 @@ fn kept(record: &Record) -> Kept {
 /// `record`'s point in `engine`'s collection, with its vector if that is of
 /// the collection's model.
 fn point(engine: &Engine, library: &str, record: &Record) -> Value {
-    let model = engine.manifest.embedding_model.as_deref();
-    let dense = (record.vector.as_deref())
-        .filter(|_| model.is_some() && record.model.as_deref() == model)
-        .and_then(decode_vector);
+    let dense = (engine.manifest.embedding_model.as_deref())
+        .filter(|model| record.model.as_deref() == Some(model))
+        .zip(record.vector.as_deref().and_then(decode_vector));
+    let dense = dense.as_ref().map(|(model, vector)| (*model, &vector[..]));
     let stats = &engine.manifest.field_stats;
-    points::reference_point(library, &record.reference, dense.as_deref(), stats)
+    points::reference_point(library, &record.reference, dense, stats)
 }
 
 /// Keeps `references` of `library`, each in place of the one of its id, and
@@ -131,7 +131,8 @@ pub async fn list(engine: &Engine, library: &str) -> anyhow::Result<Vec<Referenc
 }
 
 /// Brings `engine`'s collection in step with the database: writes the point
-/// of each reference it lacks or has in another state, with the vector kept
+/// of each reference it lacks, has in another state, or has without a vector
+/// of the collection's model that this server can make, with the vector kept
 /// if that is of the collection's model and one made now, and kept, if not;
 /// and deletes the points of references that are gone.
 pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
@@ -139,23 +140,28 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
     let (q, c) = (&engine.q, &engine.collection);
     // What Qdrant has, read before what is kept: a reference is kept before
     // it is indexed, so a point read here without a row is of one deleted.
-    let mut have: HashMap<String, String> = HashMap::new();
+    // Each point's revision, and its vector's model if it has one.
+    let mut have: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut offset = None;
     loop {
         let filter = json!({"must": [is("source", REFERENCE)]});
-        let (page, next) = q.scroll(c, filter, json!(["rev"]), 10_000, offset).await?;
+        let payload = json!(["rev", "model"]);
+        let (page, next) = q.scroll(c, filter, payload, 10_000, offset).await?;
         for p in page {
-            let rev = p.payload.as_ref().and_then(|v| v.get("rev")?.as_str());
-            have.insert(p.id(), rev.unwrap_or_default().to_string());
+            let field = |name: &str| Some(p.payload.as_ref()?.get(name)?.as_str()?.to_string());
+            have.insert(p.id(), (field("rev").unwrap_or_default(), field("model")));
         }
         match next {
             Some(next) => offset = Some(next),
             None => break,
         }
     }
+    let model = embedding(engine).map(|(model, _)| model);
     let mut stale: HashMap<String, Vec<String>> = HashMap::new();
     for (library, id, rev) in store.all_revs().await? {
-        if have.remove(&points::reference_id(&library, &id)) != Some(rev) {
+        let in_step = (have.remove(&points::reference_id(&library, &id)))
+            .is_some_and(|(at, of)| at == rev && (model.is_none() || of.as_deref() == model));
+        if !in_step {
             stale.entry(library).or_default().push(id);
         }
     }
