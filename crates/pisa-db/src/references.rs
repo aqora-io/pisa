@@ -43,11 +43,6 @@ impl References {
         dispatch!(&self.db, delete_reference(library, id))
     }
 
-    /// Forgets `library`'s reference `id`, if it has it at `rev`.
-    pub async fn delete_at(&self, library: &str, id: &str, rev: &str) -> Result<(), DbError> {
-        dispatch!(&self.db, delete_reference_at(library, id, rev))
-    }
-
     /// The revision of each of `library`'s references, by id, in order.
     pub async fn revs(&self, library: &str) -> Result<Vec<(String, String)>, DbError> {
         dispatch!(&self.db, reference_revs(library))
@@ -138,15 +133,11 @@ mod tests {
                 ]
             );
 
-            // One at another revision stays.
-            r.delete_at(&library, "a", "2").await.unwrap();
-            assert_eq!(r.revs(&library).await.unwrap().len(), 1);
             r.delete(&library, "a").await.unwrap();
             // Forgetting one that isn't there is nothing.
             r.delete(&library, "a").await.unwrap();
             assert!(r.revs(&library).await.unwrap().is_empty());
-            r.delete_at(&other, "a", "7").await.unwrap();
-            assert!(r.revs(&other).await.unwrap().is_empty());
+            assert_eq!(r.revs(&other).await.unwrap().len(), 1);
         }
     }
 

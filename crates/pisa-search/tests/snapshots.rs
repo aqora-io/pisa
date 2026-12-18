@@ -1676,54 +1676,64 @@ async fn a_scope_changes_no_reference() {
     s.done(e).await;
 }
 
-/// A push whose points can't be written forgets what it kept, and no more:
-/// a reference pushed again meanwhile stays as that push left it.
+/// A push whose points can't be written has kept its references, and wakes
+/// the pass, which indexes them.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_push_that_fails_forgets_only_what_it_kept() {
-    let Some(s) = setup().await else { return };
+async fn a_push_that_fails_is_indexed_by_the_pass_it_wakes() {
+    let Some(mut s) = setup().await else { return };
     let db = Db::memory().await;
     let store = References::new(db.clone());
     let library = registry(&s);
-    // A Qdrant that takes a while to refuse a write.
-    let asked = Arc::new(AtomicUsize::new(0));
-    let refuse = {
-        let asked = asked.clone();
-        move || {
-            let asked = asked.clone();
+    // A Qdrant that refuses the coming writes of points, and is `s`'s
+    // otherwise.
+    let (refusals, answered) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let qdrant = {
+        let (refusals, answered) = (refusals.clone(), answered.clone());
+        let real = std::env::var("PISA_TEST_QDRANT_URL").unwrap();
+        let http = reqwest::Client::new();
+        move |req: axum::extract::Request| {
+            let (refusals, answered) = (refusals.clone(), answered.clone());
+            let (real, http) = (real.clone(), http.clone());
             async move {
-                asked.fetch_add(1, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(1000)).await;
-                StatusCode::INTERNAL_SERVER_ERROR
+                let write = req.method() == "PUT" && req.uri().path().ends_with("/points");
+                let less = |n: usize| n.checked_sub(1);
+                if write && (refusals.try_update(Ordering::SeqCst, Ordering::SeqCst, less)).is_ok()
+                {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Vec::new());
+                }
+                let to = http.request(req.method().clone(), format!("{real}{}", req.uri()));
+                let body = axum::body::to_bytes(req.into_body(), usize::MAX);
+                let to = to.header("content-type", "application/json");
+                let r = to.body(body.await.unwrap()).send().await.unwrap();
+                let answer = (r.status(), r.bytes().await.unwrap().to_vec());
+                answered.fetch_add(1, Ordering::SeqCst);
+                answer
             }
         }
     };
-    let app = axum::Router::new().fallback(refuse);
+    let app = axum::Router::new().fallback(qdrant);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (s.tasks).push(tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap()
+    }));
     let mut e = s.open().await;
     e.references = Some(store.clone());
     e.q = Qdrant::new(&url, None).unwrap();
     let e = Arc::new(e);
+    // The first pass finds nothing to write; the next is hours away.
+    (s.tasks).push(tokio::spawn(references::keep_in_step(e.clone())));
+    until_true(async || answered.load(Ordering::SeqCst) == 1).await;
 
+    refusals.store(1, Ordering::SeqCst);
     let both = vec![
         reference("a", "1", "Doubling"),
         reference("b", "1", "Halving"),
     ];
-    let push = tokio::spawn({
-        let (e, library) = (e.clone(), library.clone());
-        async move { references::put(&e, &library, both).await }
-    });
-    until_true(async || asked.load(Ordering::SeqCst) == 1).await;
-    assert_eq!(store.revs(&library).await.unwrap().len(), 2);
-    let again = Kept {
-        id: "a".into(),
-        rev: "2".into(),
-        record: json!({"reference": reference("a", "2", "Doubling")}),
-    };
-    store.put(&library, &[again]).await.unwrap();
-    assert!(push.await.unwrap().is_err());
-    assert_eq!(store.revs(&library).await.unwrap(), revs(&[("a", "2")]));
+    assert!(references::put(&e, &library, both).await.is_err());
+    let kept = revs(&[("a", "1"), ("b", "1")]);
+    assert_eq!(store.revs(&library).await.unwrap(), kept);
+    until_true(async || indexed(&s.q, &s.env_id, &library).await == kept).await;
     s.done(e).await;
 }
 

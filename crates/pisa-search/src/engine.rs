@@ -21,7 +21,7 @@ use pisa_protocol::search::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::dense::{Embedder, QUERY_INSTRUCTION};
 use crate::encode;
@@ -176,6 +176,9 @@ pub struct Engine {
     /// What search finds that pisa hasn't compiled, as it was pushed, if
     /// kept (see [`crate::references`]).
     pub references: Option<References>,
+    /// Woken by a write that kept a reference and couldn't index it, for the
+    /// collection to be brought in step now.
+    pub out_of_step: Notify,
     /// Query vectors by text, and the texts being embedded: the most recently
     /// used [`QUERY_VECTORS`], or all of them while evaluating many weightings.
     pub cache: Arc<Mutex<LruCache<String, Slot>>>,
@@ -320,6 +323,7 @@ impl Engine {
             leader: Arc::default(),
             description_flags: None,
             references: None,
+            out_of_step: Notify::new(),
             cache: Arc::new(Mutex::new(LruCache::new(QUERY_VECTORS))),
             embed_wait: EMBED_WAIT,
             max_limit: MAX_LIMIT,

@@ -515,10 +515,9 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
 - **Pushing.** A pusher asks what is kept, sends the references whose `rev`
   differs from its own, and deletes those it no longer has. A `PUT` is
   answered once its references are indexed. One that fails, a 503
-  `unavailable`, is to send again: pisa forgets what it kept of it, so the
-  listing has none of its references, in the revision it had before
-  either. One it couldn't forget is indexed when the collection is next
-  brought in step.
+  `unavailable`, has kept all of its references or none, as the listing
+  says. What it kept, pisa indexes itself as soon as it can; sending it
+  again does no harm.
 - **The library** is the references' own. One named as a library of
   declarations, or `PisaSnap`, is a 400, and so is a reference without an
   `id`, a `rev` or a `title`, or with the `id` `.` or `..`, which no URL
@@ -545,13 +544,14 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
   the structural lane doesn't find it, and its prior is a snapshot
   declaration's.
 - **Kept in the database**, with its vector. Each server brings its
-  collection in step with the database as its index opens and every 6
-  hours: it writes the points it lacks, from the vectors kept, and deletes
-  those of references that are gone. So a new version's collection gets
-  them without `pisa-search load`, and they are embedded again only when
-  the embedding model changes. Without an embedder they have no vector,
-  and the other lanes find them; a server that has one embeds them when
-  it next brings its collection in step.
+  collection in step with the database as its index opens, every 6 hours,
+  and when a push couldn't index what it kept: it writes the points it
+  lacks, from the vectors kept, and deletes those of references that are
+  gone. So a new version's collection gets them without `pisa-search
+  load`, and they are embedded again only when the embedding model
+  changes. Without an embedder they have no vector, and the other lanes
+  find them; a server that has one embeds them when it next brings its
+  collection in step.
   A push or a delete that crosses a pass on the same reference can leave
   its point as the pass read it, until the next pass.
 - **Not checked.** A reference is its pusher's word: pisa compiles nothing

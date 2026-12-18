@@ -107,17 +107,10 @@ pub async fn put(engine: &Engine, library: &str, references: Vec<Reference>) -> 
     let rows: Vec<Kept> = records.iter().map(kept).collect();
     store.put(library, &rows).await?;
     let points = records.iter().map(|r| point(engine, library, r)).collect();
-    if let Err(e) = engine.q.upsert(&engine.collection, points).await {
-        // To whoever pushes, kept means indexed: these are to push again.
-        // One pushed again meanwhile is that push's, and stays. One that
-        // can't be forgotten is indexed when the collection is next brought
-        // in step.
-        for row in &rows {
-            let _ = store.delete_at(library, &row.id, &row.rev).await;
-        }
-        return Err(e);
-    }
-    Ok(())
+    // What is kept and couldn't be indexed stays kept: bringing the
+    // collection in step indexes it, so that starts now.
+    let indexed = engine.q.upsert(&engine.collection, points).await;
+    indexed.inspect_err(|_| engine.out_of_step.notify_one())
 }
 
 /// Forgets `library`'s reference `id`, and its point.
@@ -212,7 +205,7 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
 }
 
 /// Keeps `engine`'s collection in step with the database's references: now,
-/// and every few hours.
+/// every few hours, and when a write couldn't index what it kept.
 pub async fn keep_in_step(engine: Arc<Engine>) {
     loop {
         let wait = match reconcile(&engine).await {
@@ -222,6 +215,9 @@ pub async fn keep_in_step(engine: Arc<Engine>) {
                 RETRY_AFTER
             }
         };
-        tokio::time::sleep(wait).await;
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = engine.out_of_step.notified() => {}
+        }
     }
 }
