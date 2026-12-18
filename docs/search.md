@@ -546,7 +546,8 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
   those of references that are gone. So a new version's collection gets
   them without `pisa-search load`, and they are embedded again only when
   the embedding model changes. Without an embedder they have no vector,
-  and the other lanes find them.
+  and the other lanes find them; a server that has one embeds them when
+  it next brings its collection in step.
 - **Not checked.** A reference is its pusher's word: pisa compiles nothing
   of it, and reads neither its `url` nor what is there.
 - **What is sent.** The embedder (`PISA_SEARCH_EMBEDDER`) receives each
