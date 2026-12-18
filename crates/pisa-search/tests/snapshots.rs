@@ -1454,14 +1454,16 @@ async fn reconcile_sets_heads() {
     s.done(e).await;
 }
 
-/// An engine over `s`'s collection that keeps references in `db`.
+/// An engine over `s`'s collection that keeps references in `db`: a
+/// database of the test's own, as a pass embeds and indexes every library's
+/// references, another test's too.
 async fn keeping(s: &Setup, db: &Db) -> Arc<Engine> {
     let mut e = s.open().await;
     e.references = Some(References::new(db.clone()));
     Arc::new(e)
 }
 
-/// A library of references of the test's own, as tests share the database.
+/// A library of references of the test's own.
 fn registry(s: &Setup) -> String {
     format!("registry-{}", s.env_id)
 }
@@ -1536,7 +1538,8 @@ fn revs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn references_are_kept_and_indexed() {
     let Some(mut s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let url = serve(&mut s, &e).await;
     let library = registry(&s);
     let c = reqwest::Client::new();
@@ -1597,7 +1600,8 @@ async fn references_are_kept_and_indexed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_push_is_checked() {
     let Some(mut s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let url = serve(&mut s, &e).await;
     let library = registry(&s);
     let c = reqwest::Client::new();
@@ -1637,7 +1641,8 @@ async fn a_push_is_checked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scope_changes_no_reference() {
     let Some(mut s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let url = serve(&mut s, &e).await;
     let library = registry(&s);
     references::put(&e, &library, vec![reference("a", "1", "Doubling")])
@@ -1672,7 +1677,8 @@ async fn a_collection_is_brought_in_step_with_what_is_kept() {
     let (Some(s), Some(other)) = (setup().await, setup().await) else {
         return;
     };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let library = registry(&s);
     let both = vec![
         reference("a", "1", "Doubling"),
@@ -1681,7 +1687,7 @@ async fn a_collection_is_brought_in_step_with_what_is_kept() {
     references::put(&e, &library, both).await.unwrap();
     let embeds = s.mocks.embed_calls.load(Ordering::SeqCst);
 
-    let new = keeping(&other, &s.db).await;
+    let new = keeping(&other, &db).await;
     assert!(indexed(&other.q, &other.env_id, &library).await.is_empty());
     references::reconcile(&new).await.unwrap();
     let have = indexed(&other.q, &other.env_id, &library).await;
@@ -1708,9 +1714,10 @@ async fn a_collection_is_brought_in_step_with_what_is_kept() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reference_of_another_model_is_embedded_again() {
     let Some(s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let library = registry(&s);
-    let store = References::new(s.db.clone());
+    let store = References::new(db.clone());
     let record = |model: &str| references::Record {
         reference: reference("a", "1", "Doubling"),
         model: Some(model.into()),
@@ -1745,8 +1752,6 @@ async fn a_reference_of_another_model_is_embedded_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reference_without_a_vector_is_embedded_by_a_server_that_can() {
     let Some(s) = setup().await else { return };
-    // A database of the test's own: every server embeds what any library
-    // has without a vector.
     let db = Db::memory().await;
     let store = References::new(db.clone());
     let library = registry(&s);
@@ -1794,8 +1799,6 @@ async fn a_reference_without_a_vector_is_embedded_by_a_server_that_can() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reference_changed_while_it_is_embedded_stays_as_changed() {
     let Some(s) = setup().await else { return };
-    // A database of the test's own: every server embeds what any library
-    // has of another model.
     let db = Db::memory().await;
     let store = References::new(db.clone());
     let library = registry(&s);
@@ -1838,7 +1841,8 @@ async fn a_reference_changed_while_it_is_embedded_stays_as_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_finds_no_reference_it_didnt_ask_for() {
     let Some(s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let library = registry(&s);
     let queries = [
         Query {
@@ -1878,7 +1882,8 @@ async fn a_query_finds_no_reference_it_didnt_ask_for() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_that_asks_finds_references_among_declarations() {
     let Some(s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let library = registry(&s);
     let commutes = Reference {
         summary: "Adding two natural numbers in either order gives the same sum.".into(),
@@ -1983,7 +1988,8 @@ async fn a_query_that_asks_finds_references_among_declarations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reference_is_not_folded_into_a_declaration_of_its_name() {
     let Some(s) = setup().await else { return };
-    let e = keeping(&s, &s.db).await;
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
     let library = registry(&s);
     let same = reference("Nat.add_comm", "1", "Commutativity of addition");
     references::put(&e, &library, vec![same]).await.unwrap();
