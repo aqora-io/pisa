@@ -5,6 +5,7 @@ use diesel::{ExpressionMethods, QueryDsl};
 use diesel_async::RunQueryDsl;
 use serde_json::Value;
 
+use crate::catalog::Fail;
 use crate::db::{DbError, retry};
 use crate::references::Kept;
 use crate::schema::search_references;
@@ -17,27 +18,31 @@ pub(crate) async fn put_references(
     library: &str,
     references: &[Kept],
 ) -> Result<(), DbError> {
-    // Each is kept on its own: one kept twice is as it was.
+    // All or none: whoever pushed them takes a failure to have kept none.
     retry(|| async {
         let mut c = conn(db).await?;
-        for r in references {
-            diesel::insert_into(search_references::table)
-                .values((
-                    search_references::library.eq(library),
-                    search_references::id.eq(&r.id),
-                    search_references::rev.eq(&r.rev),
-                    search_references::record.eq(&r.record),
-                ))
-                .on_conflict((search_references::library, search_references::id))
-                .do_update()
-                .set((
-                    search_references::rev.eq(&r.rev),
-                    search_references::record.eq(&r.record),
-                ))
-                .execute(&mut *c)
-                .await?;
-        }
-        Ok(())
+        let conn = &mut *c;
+        tx!(conn, {
+            for r in references {
+                diesel::insert_into(search_references::table)
+                    .values((
+                        search_references::library.eq(library),
+                        search_references::id.eq(&r.id),
+                        search_references::rev.eq(&r.rev),
+                        search_references::record.eq(&r.record),
+                    ))
+                    .on_conflict((search_references::library, search_references::id))
+                    .do_update()
+                    .set((
+                        search_references::rev.eq(&r.rev),
+                        search_references::record.eq(&r.record),
+                    ))
+                    .execute(conn)
+                    .await?;
+            }
+            Ok(())
+        })
+        .map_err(db_error)
     })
     .await
 }

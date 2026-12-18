@@ -411,7 +411,7 @@ async fn bury(
         .await
 }
 
-fn db_error(fail: Fail) -> DbError {
+pub(crate) fn db_error(fail: Fail) -> DbError {
     match fail {
         Fail::Db(e) => e,
         Fail::Api(e) => DbError::Other(e.message),

@@ -142,6 +142,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_batch_that_fails_keeps_none_of_it() {
+        for (r, library) in references().await {
+            // PostgreSQL refuses a NUL in text, which SQLite keeps.
+            let batch = [kept("a", "1", "A"), kept("b\0", "1", "B")];
+            if r.put(&library, &batch).await.is_err() {
+                assert!(r.revs(&library).await.unwrap().is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_record_is_amended_only_at_its_revision() {
         for (r, library) in references().await {
             r.put(&library, &[kept("a", "2", "A"), kept("b", "1", "B")])
