@@ -1804,6 +1804,39 @@ async fn a_reference_of_another_model_is_embedded_again() {
     s.done(e).await;
 }
 
+/// A vector that can't be read, as one of other dimensions is, is made
+/// again, though it is of the collection's model.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vector_that_cant_be_read_is_made_again() {
+    let Some(s) = setup().await else { return };
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
+    let library = registry(&s);
+    let store = References::new(db.clone());
+    let kept = Kept {
+        id: "a".into(),
+        rev: "1".into(),
+        record: json!(references::Record {
+            reference: reference("a", "1", "Doubling"),
+            model: Some(MODEL.into()),
+            vector: Some("00".repeat(dense::DIMS + 1)),
+        }),
+    };
+    store.put(&library, &[kept]).await.unwrap();
+
+    references::reconcile(&e).await.unwrap();
+    assert_eq!(s.mocks.embedded.lock().unwrap()[0], ["Doubling"]);
+    let kept = store.get(&library, &["a".to_string()]).await.unwrap();
+    let kept: references::Record = serde_json::from_value(kept[0].record.clone()).unwrap();
+    assert_eq!(kept.vector.unwrap().len(), 2 * dense::DIMS);
+    // In step now: nothing is embedded.
+    references::reconcile(&e).await.unwrap();
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 1);
+
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+}
+
 /// A reference pushed to a server that embeds nothing has no vector. A
 /// server that embeds makes it, though the point is at the reference's
 /// revision.

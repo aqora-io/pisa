@@ -68,12 +68,17 @@ fn kept(record: &Record) -> Kept {
     }
 }
 
+/// `record`'s vector, if it is of `model` and can be read.
+fn vector(record: &Record, model: &str) -> Option<Vec<f32>> {
+    let kept = (record.vector.as_deref()).filter(|_| record.model.as_deref() == Some(model));
+    kept.and_then(decode_vector)
+}
+
 /// `record`'s point in `engine`'s collection, with its vector if that is of
 /// the collection's model.
 fn point(engine: &Engine, library: &str, record: &Record) -> Value {
     let dense = (engine.manifest.embedding_model.as_deref())
-        .filter(|model| record.model.as_deref() == Some(model))
-        .zip(record.vector.as_deref().and_then(decode_vector));
+        .and_then(|model| Some((model, vector(record, model)?)));
     let dense = dense.as_ref().map(|(model, vector)| (*model, &vector[..]));
     let stats = &engine.manifest.field_stats;
     points::reference_point(library, &record.reference, dense, stats)
@@ -178,7 +183,7 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
                 .collect();
             if let Some((model, embedder)) = embedding(engine) {
                 let other: Vec<usize> = (0..records.len())
-                    .filter(|&i| records[i].model.as_deref() != Some(model))
+                    .filter(|&i| vector(&records[i], model).is_none())
                     .collect();
                 let references: Vec<&Reference> =
                     other.iter().map(|&i| &records[i].reference).collect();
