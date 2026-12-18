@@ -1628,6 +1628,13 @@ async fn a_push_is_checked() {
             (400, &json!("bad_request"))
         );
     }
+    // An id is a path segment where it is deleted, and no URL keeps these.
+    for id in [".", ".."] {
+        let mut references = one.clone();
+        references[0]["id"] = json!(id);
+        let (status, body) = put(&library, references).await;
+        assert_eq!(status, 400, "{id}: {body}");
+    }
     let many: Vec<Value> = (0..65)
         .map(|i| json!({"id": i.to_string(), "rev": "1", "title": "T"}))
         .collect();

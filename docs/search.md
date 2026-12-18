@@ -521,7 +521,8 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
   brought in step.
 - **The library** is the references' own. One named as a library of
   declarations, or `PisaSnap`, is a 400, and so is a reference without an
-  `id`, a `rev` or a `title`.
+  `id`, a `rev` or a `title`, or with the `id` `.` or `..`, which no URL
+  has as a path segment.
 - **Outside any scope.** References are the same in every scope, so a `PUT`
   or a `DELETE` with a `Pisa-Scope` is a 403 `forbidden`. A gateway that
   stamps a scope on every request thus lets no caller change them, and

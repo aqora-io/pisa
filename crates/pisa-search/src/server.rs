@@ -714,6 +714,13 @@ async fn put_references(
             ),
         ));
     }
+    // An id is a path segment where it is deleted, and no URL keeps these.
+    if let Some(r) = (req.references.iter()).find(|r| matches!(r.id.as_str(), "." | "..")) {
+        return Err(ApiError::new(
+            ErrorKind::BadRequest,
+            format!("a reference's id can't be {:?}", r.id),
+        ));
+    }
     references::put(engine, &library, req.references)
         .await
         .map_err(unavailable)?;
