@@ -542,18 +542,22 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
   names; the name lane its id and names; and the dense lane its title,
   summary and names, in at most 2,000 characters. It has no constants, so
   the structural lane doesn't find it, and its prior is a snapshot
-  declaration's.
+  declaration's. References count in the collection's word statistics, so
+  they can shift declarations' lexical scores slightly, for a query that
+  doesn't ask for references too.
 - **Kept in the database**, with its vector. Each server brings its
   collection in step with the database as its index opens, every 6 hours,
   and when a push couldn't index what it kept: it writes the points it
   lacks, from the vectors kept, and deletes those of references that are
   gone. So a new version's collection gets them without `pisa-search
   load`, and they are embedded again only when the embedding model
-  changes. Without an embedder they have no vector, and the other lanes
-  find them; a server that has one embeds them when it next brings its
-  collection in step.
-  A push or a delete that crosses a pass on the same reference can leave
-  its point as the pass read it, until the next pass.
+  changes. Where the server has no embedder, or the collection no
+  vectors, they have no vector, and the other lanes find them; a server
+  with an embedder gives them one when it next brings a collection with
+  vectors in step.
+  A push or a delete that crosses a pass, or another push or delete, of
+  the same reference can leave its point as the earlier of the two wrote
+  it, until the next pass.
 - **Not checked.** A reference is its pusher's word: pisa compiles nothing
   of it, and reads neither its `url` nor what is there.
 - **What is sent.** The embedder (`PISA_SEARCH_EMBEDDER`) receives each
