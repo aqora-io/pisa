@@ -880,7 +880,10 @@ impl Engine {
     async fn fold(&self, candidates: &mut [Vec<Scored>]) -> anyhow::Result<()> {
         let mut missing: Vec<String> = Vec::new();
         for c in candidates.iter() {
-            let names: HashSet<&str> = c.iter().map(|s| s.payload.name.as_str()).collect();
+            let names: HashSet<&str> = (c.iter())
+                .filter(|s| s.payload.source != REFERENCE)
+                .map(|s| s.payload.name.as_str())
+                .collect();
             for s in c {
                 if let Some(t) = &s.payload.deprecated_to
                     && s.payload.source == "base"

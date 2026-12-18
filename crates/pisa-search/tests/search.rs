@@ -1480,3 +1480,39 @@ async fn a_references_id_names_no_declaration() {
     assert_eq!(scores().await, before);
     t.done().await;
 }
+
+/// Nor does it stand in for one: a deprecated alias whose replacement the
+/// query didn't find still shows as its replacement, though a reference has
+/// that name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_with_a_replacements_name_isnt_the_replacement() {
+    let Some(mut t) = engine().await else { return };
+    t.engine.references = Some(References::new(Db::memory().await));
+    let entry = Reference {
+        id: "Real.sqrt_mul_self".into(),
+        rev: "1".into(),
+        title: "A deprecated alias".into(),
+        ..Default::default()
+    };
+    references::put(&t.engine, "registry", vec![entry])
+        .await
+        .unwrap();
+    // Only the alias's docstring has these words.
+    let q = Query {
+        references: true,
+        limit: 10,
+        ..description("deprecated alias")
+    };
+    let hits = t.engine.search(&q).await.unwrap().hits;
+    let found: Vec<(&str, &str)> = (hits.iter())
+        .map(|h| (h.kind.as_str(), h.name.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("theorem", "Real.sqrt_mul_self"),
+            ("reference", "Real.sqrt_mul_self")
+        ]
+    );
+    t.done().await;
+}
