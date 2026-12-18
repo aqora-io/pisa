@@ -1844,6 +1844,35 @@ async fn a_reference_without_a_vector_is_embedded_by_a_server_that_can() {
     s.done(e).await;
 }
 
+/// What is gone leaves the collection, though the pass can't embed what it
+/// has to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_that_cant_embed_still_deletes_what_is_gone() {
+    let Some(s) = setup().await else { return };
+    let db = Db::memory().await;
+    let e = keeping(&s, &db).await;
+    let library = registry(&s);
+    let store = References::new(db.clone());
+    let gone = vec![reference("a", "1", "Doubling")];
+    references::put(&e, &library, gone).await.unwrap();
+    store.delete(&library, "a").await.unwrap();
+    let other = Kept {
+        id: "b".into(),
+        rev: "1".into(),
+        record: json!(references::Record {
+            reference: reference("b", "1", "Halving"),
+            model: Some("another".into()),
+            vector: Some("00".repeat(dense::DIMS)),
+        }),
+    };
+    store.put(&library, &[other]).await.unwrap();
+
+    s.mocks.embed_failures.store(1, Ordering::SeqCst);
+    assert!(references::reconcile(&e).await.is_err());
+    assert!(indexed(&s.q, &s.env_id, &library).await.is_empty());
+    s.done(e).await;
+}
+
 /// Embedding takes a while, and a reference can be pushed again or deleted
 /// meanwhile: the pass keeps a vector for what it read only, and indexes
 /// nothing else.

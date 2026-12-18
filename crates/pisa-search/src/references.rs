@@ -166,6 +166,10 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
             stale.entry(library).or_default().push(id);
         }
     }
+    // What is left has no row. It goes first: writing the others can fail,
+    // on an embedder that is down.
+    let gone: Vec<String> = have.into_keys().collect();
+    q.delete_ids(c, &gone).await?;
     let written: usize = stale.values().map(Vec::len).sum();
     for (library, ids) in stale {
         for ids in ids.chunks(UPSERT_BATCH) {
@@ -196,9 +200,6 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
             q.upsert(c, points).await?;
         }
     }
-    // What is left has no row.
-    let gone: Vec<String> = have.into_keys().collect();
-    q.delete_ids(c, &gone).await?;
     if written > 0 || !gone.is_empty() {
         tracing::info!(written, deleted = gone.len(), "references brought in step");
     }
