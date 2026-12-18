@@ -515,7 +515,10 @@ curl -s localhost:8000/search -H 'content-type: application/json' -d '{
 - **Pushing.** A pusher asks what is kept, sends the references whose `rev`
   differs from its own, and deletes those it no longer has. A `PUT` is
   answered once its references are indexed. One that fails, a 503
-  `unavailable`, keeps none of its references: send it again.
+  `unavailable`, is to send again: pisa forgets what it kept of it, so the
+  listing has none of its references, in the revision it had before
+  either. One it couldn't forget is indexed when the collection is next
+  brought in step.
 - **The library** is the references' own. One named as a library of
   declarations, or `PisaSnap`, is a 400, and so is a reference without an
   `id`, a `rev` or a `title`.

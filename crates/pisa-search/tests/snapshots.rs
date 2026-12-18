@@ -1669,6 +1669,57 @@ async fn a_scope_changes_no_reference() {
     s.done(e).await;
 }
 
+/// A push whose points can't be written forgets what it kept, and no more:
+/// a reference pushed again meanwhile stays as that push left it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_that_fails_forgets_only_what_it_kept() {
+    let Some(s) = setup().await else { return };
+    let db = Db::memory().await;
+    let store = References::new(db.clone());
+    let library = registry(&s);
+    // A Qdrant that takes a while to refuse a write.
+    let asked = Arc::new(AtomicUsize::new(0));
+    let refuse = {
+        let asked = asked.clone();
+        move || {
+            let asked = asked.clone();
+            async move {
+                asked.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        }
+    };
+    let app = axum::Router::new().fallback(refuse);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut e = s.open().await;
+    e.references = Some(store.clone());
+    e.q = Qdrant::new(&url, None).unwrap();
+    let e = Arc::new(e);
+
+    let both = vec![
+        reference("a", "1", "Doubling"),
+        reference("b", "1", "Halving"),
+    ];
+    let push = tokio::spawn({
+        let (e, library) = (e.clone(), library.clone());
+        async move { references::put(&e, &library, both).await }
+    });
+    until_true(async || asked.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(store.revs(&library).await.unwrap().len(), 2);
+    let again = Kept {
+        id: "a".into(),
+        rev: "2".into(),
+        record: json!({"reference": reference("a", "2", "Doubling")}),
+    };
+    store.put(&library, &[again]).await.unwrap();
+    assert!(push.await.unwrap().is_err());
+    assert_eq!(store.revs(&library).await.unwrap(), revs(&[("a", "2")]));
+    s.done(e).await;
+}
+
 /// Another collection, as a new version's is, gets the references the
 /// database keeps without embedding them again, then what changed since,
 /// and loses what is gone.

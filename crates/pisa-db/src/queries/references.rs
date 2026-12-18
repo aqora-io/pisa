@@ -86,6 +86,26 @@ pub(crate) async fn delete_reference(db: &Handle, library: &str, id: &str) -> Re
     .await
 }
 
+pub(crate) async fn delete_reference_at(
+    db: &Handle,
+    library: &str,
+    id: &str,
+    rev: &str,
+) -> Result<(), DbError> {
+    retry(|| async {
+        diesel::delete(
+            search_references::table
+                .filter(search_references::library.eq(library))
+                .filter(search_references::id.eq(id))
+                .filter(search_references::rev.eq(rev)),
+        )
+        .execute(&mut *conn(db).await?)
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
 pub(crate) async fn reference_revs(
     db: &Handle,
     library: &str,

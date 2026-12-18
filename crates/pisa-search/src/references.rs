@@ -104,10 +104,11 @@ pub async fn put(engine: &Engine, library: &str, references: Vec<Reference>) -> 
     let points = records.iter().map(|r| point(engine, library, r)).collect();
     if let Err(e) = engine.q.upsert(&engine.collection, points).await {
         // To whoever pushes, kept means indexed: these are to push again.
-        // One that stays is indexed when the collection is next brought in
-        // step.
+        // One pushed again meanwhile is that push's, and stays. One that
+        // can't be forgotten is indexed when the collection is next brought
+        // in step.
         for row in &rows {
-            let _ = store.delete(library, &row.id).await;
+            let _ = store.delete_at(library, &row.id, &row.rev).await;
         }
         return Err(e);
     }
