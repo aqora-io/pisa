@@ -42,6 +42,31 @@ pub(crate) async fn put_references(
     .await
 }
 
+pub(crate) async fn amend_references(
+    db: &Handle,
+    library: &str,
+    references: &[Kept],
+) -> Result<Vec<bool>, DbError> {
+    retry(|| async {
+        let mut c = conn(db).await?;
+        let mut amended = Vec::with_capacity(references.len());
+        for r in references {
+            let n = diesel::update(
+                search_references::table
+                    .filter(search_references::library.eq(library))
+                    .filter(search_references::id.eq(&r.id))
+                    .filter(search_references::rev.eq(&r.rev)),
+            )
+            .set(search_references::record.eq(&r.record))
+            .execute(&mut *c)
+            .await?;
+            amended.push(n == 1);
+        }
+        Ok(amended)
+    })
+    .await
+}
+
 pub(crate) async fn delete_reference(db: &Handle, library: &str, id: &str) -> Result<(), DbError> {
     retry(|| async {
         diesel::delete(

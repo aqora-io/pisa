@@ -1788,6 +1788,51 @@ async fn a_reference_without_a_vector_is_embedded_by_a_server_that_can() {
     s.done(e).await;
 }
 
+/// Embedding takes a while, and a reference can be pushed again or deleted
+/// meanwhile: the pass keeps a vector for what it read only, and indexes
+/// nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reference_changed_while_it_is_embedded_stays_as_changed() {
+    let Some(s) = setup().await else { return };
+    // A database of the test's own: every server embeds what any library
+    // has of another model.
+    let db = Db::memory().await;
+    let store = References::new(db.clone());
+    let library = registry(&s);
+    let kept = |id: &str, rev: &str, model: &str| Kept {
+        id: id.into(),
+        rev: rev.into(),
+        record: json!(references::Record {
+            reference: reference(id, rev, "Doubling"),
+            model: Some(model.into()),
+            vector: Some("00".repeat(dense::DIMS)),
+        }),
+    };
+    let old = [kept("a", "1", "another"), kept("b", "1", "another")];
+    store.put(&library, &old).await.unwrap();
+    let e = keeping(&s, &db).await;
+    s.mocks.embed_delay_ms.store(1000, Ordering::SeqCst);
+    let pass = tokio::spawn({
+        let e = e.clone();
+        async move { references::reconcile(&e).await }
+    });
+    until_true(async || s.mocks.embed_calls.load(Ordering::SeqCst) == 1).await;
+    store.put(&library, &[kept("a", "2", MODEL)]).await.unwrap();
+    store.delete(&library, "b").await.unwrap();
+    pass.await.unwrap().unwrap();
+
+    assert_eq!(store.revs(&library).await.unwrap(), revs(&[("a", "2")]));
+    assert!(indexed(&s.q, &s.env_id, &library).await.is_empty());
+    // The next pass indexes what is kept, with the vector it has.
+    references::reconcile(&e).await.unwrap();
+    let have = indexed(&s.q, &s.env_id, &library).await;
+    assert_eq!(have, revs(&[("a", "2")]));
+    assert_eq!(s.mocks.embed_calls.load(Ordering::SeqCst), 1);
+
+    references::delete(&e, &library, "a").await.unwrap();
+    s.done(e).await;
+}
+
 /// A query that doesn't ask for references finds none: what it found before
 /// one was pushed.
 #[tokio::test(flavor = "multi_thread")]

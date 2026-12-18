@@ -32,6 +32,12 @@ impl References {
         dispatch!(&self.db, put_references(library, references))
     }
 
+    /// Keeps the record of each of `references` that `library` still has at
+    /// its revision, and says of each whether it did.
+    pub async fn amend(&self, library: &str, references: &[Kept]) -> Result<Vec<bool>, DbError> {
+        dispatch!(&self.db, amend_references(library, references))
+    }
+
     /// Forgets `library`'s reference `id`, if it has one.
     pub async fn delete(&self, library: &str, id: &str) -> Result<(), DbError> {
         dispatch!(&self.db, delete_reference(library, id))
@@ -132,6 +138,30 @@ mod tests {
             r.delete(&library, "a").await.unwrap();
             assert!(r.revs(&library).await.unwrap().is_empty());
             assert_eq!(r.revs(&other).await.unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_record_is_amended_only_at_its_revision() {
+        for (r, library) in references().await {
+            r.put(&library, &[kept("a", "2", "A"), kept("b", "1", "B")])
+                .await
+                .unwrap();
+            r.delete(&library, "b").await.unwrap();
+            let amended = [
+                kept("a", "1", "An older A"),
+                kept("b", "1", "B again"),
+                kept("a", "2", "A again"),
+            ];
+            assert_eq!(
+                r.amend(&library, &amended).await.unwrap(),
+                [false, false, true]
+            );
+            let ids = ["a".to_string(), "b".to_string()];
+            assert_eq!(
+                r.get(&library, &ids).await.unwrap(),
+                [kept("a", "2", "A again")]
+            );
         }
     }
 }

@@ -8,7 +8,7 @@
 //! version's collection, with the vectors kept, and repairs a write that
 //! failed halfway.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use pisa_db::references::{Kept, References};
@@ -183,7 +183,13 @@ pub async fn reconcile(engine: &Engine) -> anyhow::Result<()> {
                     records[i].vector = Some(vector);
                 }
                 let rows: Vec<Kept> = other.iter().map(|&i| kept(&records[i])).collect();
-                store.put(&library, &rows).await?;
+                // One pushed again or deleted while it was embedded stays as
+                // it is now: whoever changed it indexed it.
+                let amended = store.amend(&library, &rows).await?;
+                let changed: HashSet<&str> = (rows.iter().zip(amended))
+                    .filter_map(|(row, amended)| (!amended).then_some(row.id.as_str()))
+                    .collect();
+                records.retain(|r| !changed.contains(r.reference.id.as_str()));
             }
             let points = records.iter().map(|r| point(engine, &library, r)).collect();
             q.upsert(c, points).await?;
